@@ -80,7 +80,7 @@ export default function AccountMenu({ onCerrarSesion }) {
             )}
 
             <button onClick={() => { window.dispatchEvent(new Event("fy-abrir-config")); setAbierto(false); }} style={itemStyle}>
-              <Settings size={15} color="#0F6E66" /> Configuración de cuenta
+              <Settings size={15} color="#0F6E66" /> Administración
             </button>
 
             <button

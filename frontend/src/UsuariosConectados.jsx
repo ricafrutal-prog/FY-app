@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { X, Users, LogOut } from "lucide-react";
 import { apiFetch, getUsername } from "./auth";
 
@@ -59,8 +60,10 @@ export default function UsuariosConectados({ onCerrar }) {
   const th = { padding: "8px 10px", textAlign: "left", fontSize: 11, fontWeight: 700, color: "#55555F", textTransform: "uppercase", letterSpacing: "0.04em" };
   const td = { padding: "10px", fontSize: 13, borderTop: "1px solid #F0EEE8" };
 
-  return (
-    <div onMouseDown={(e) => { if (e.target === e.currentTarget) onCerrar(); }} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif" }}>
+  // Se dibuja directo en <body> para que siempre quede centrado en lo que se ve de la pantalla,
+  // sin importar qué tan larga o ancha sea la página de atrás.
+  return createPortal(
+    <div onMouseDown={(e) => { if (e.target === e.currentTarget) onCerrar(); }} style={{ position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh", background: "rgba(0,0,0,.45)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif" }}>
       <div style={{ background: "#fff", borderRadius: 14, width: 640, maxWidth: "94vw", maxHeight: "85vh", overflow: "auto", boxShadow: "0 20px 60px rgba(0,0,0,.3)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "16px 20px", borderBottom: "1px solid #E6E3DB" }}>
           <Users size={18} color="#0F6E66" />
@@ -102,11 +105,9 @@ export default function UsuariosConectados({ onCerrar }) {
               </tbody>
             </table>
           )}
-          <div style={{ margin: "12px 10px 0", fontSize: 11, color: "#8C8C97", lineHeight: 1.45 }}>
-            Verde: con señal reciente. Amarillo: sin señal en el último minuto y medio (cerró la ventana o perdió internet); si no vuelve, su cuenta se libera sola a los 3 minutos.
-          </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

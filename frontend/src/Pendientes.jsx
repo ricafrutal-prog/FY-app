@@ -122,13 +122,13 @@ export default function Pendientes({ onIrAProcesos }) {
         />
       )}
       {ordenados.length === 0 && !nuevo && <div style={{ background: "#fff", border: `1px dashed ${C.line}`, borderRadius: 12, padding: 22, fontSize: 13, color: C.muted, textAlign: "center" }}>Todavía no tienes pendientes. Usa "Nuevo pendiente" para crear el primero.</div>}
-      <div style={{ display: "grid", gap: 10, marginTop: nuevo ? 16 : 0 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10, marginTop: nuevo ? 16 : 0 }}>
         {ordenados.map((h) => {
           const ultimo = h.mensajes[h.mensajes.length - 1];
           return (
-            <button key={h.id} onClick={() => { setAbierto(h.id); setError(""); }} style={{ textAlign: "left", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 12, padding: "14px 18px", cursor: "pointer", fontFamily: "inherit", display: "block", width: "100%" }}>
+            <button key={h.id} onClick={() => { setAbierto(h.id); setError(""); }} style={{ textAlign: "left", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 12, padding: "14px 18px", cursor: "pointer", fontFamily: "inherit", display: "block", width: "100%", minWidth: 0, maxWidth: "100%", boxSizing: "border-box", overflow: "hidden" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "flex-start" }}>
-                <div style={{ fontWeight: 700, fontSize: 14, color: h.cerrado ? C.muted : C.ink, textDecoration: h.cerrado ? "line-through" : "none" }}>{tituloDe(h)}</div>
+                <div style={{ fontWeight: 700, fontSize: 14, minWidth: 0, overflowWrap: "anywhere", color: h.cerrado ? C.muted : C.ink, textDecoration: h.cerrado ? "line-through" : "none" }}>{tituloDe(h)}</div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
                   {h.cerrado && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: C.muted, background: C.lineSoft || "#F0EEE8", borderRadius: 99, padding: "3px 9px", whiteSpace: "nowrap" }}><Check size={11} /> Terminado</span>}
                   {h.owner !== getUsername() && <span style={{ fontSize: 10.5, fontWeight: 700, color: C.warn, background: "#FBF1DC", borderRadius: 99, padding: "3px 9px", whiteSpace: "nowrap" }}>Enviado a {bonito(h.owner)}</span>}
@@ -136,7 +136,7 @@ export default function Pendientes({ onIrAProcesos }) {
                   {h.recordatorio && h.owner === getUsername() && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, fontWeight: 700, color: C.brand, background: C.brandSoft, borderRadius: 99, padding: "3px 9px", whiteSpace: "nowrap" }}><Bell size={11} /> Recordatorio {textoDias(h.recordatorio.dias)}</span>}
                 </div>
               </div>
-              <div style={{ fontSize: 12.5, color: C.muted, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{ultimo?.texto}</div>
+              <div style={{ fontSize: 12.5, color: C.muted, marginTop: 5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0, maxWidth: "100%" }}>{ultimo?.texto}</div>
               <div style={{ fontSize: 11, color: C.muted, marginTop: 6 }}>{h.mensajes.length} comentario{h.mensajes.length === 1 ? "" : "s"}{h.mensajes.some((m) => m.hecho) ? ` (${h.mensajes.filter((m) => m.hecho).length} hecho${h.mensajes.filter((m) => m.hecho).length === 1 ? "" : "s"})` : ""} · última actualización {fechaHora(h.actualizadoEn)}</div>
             </button>
           );
@@ -217,7 +217,7 @@ function VistaHilo({ hilo, error, guardando, soloLectura = false, onVolver, onAg
               {m.hecho && <Check size={13} color="#fff" strokeWidth={3.5} />}
             </button>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13.5, color: m.hecho ? C.muted : C.ink, whiteSpace: "pre-wrap", textDecoration: m.hecho ? "line-through" : "none" }}>{m.texto}</div>
+              <div style={{ fontSize: 13.5, color: m.hecho ? C.muted : C.ink, whiteSpace: "pre-wrap", overflowWrap: "anywhere", textDecoration: m.hecho ? "line-through" : "none" }}>{m.texto}</div>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6, fontSize: 11, color: C.muted }}>
                 {m.autor && (hilo.creador || soloLectura) && <span style={{ fontWeight: 700, color: C.ink }}>{bonito(m.autor)}</span>}
                 <span>{fechaHora(m.fecha)}</span>

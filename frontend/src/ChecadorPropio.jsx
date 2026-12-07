@@ -92,7 +92,7 @@ export default function ChecadorPropio({ lugar = "oficina", titulo = "Checador d
             <button disabled={!puedeEntrada || !soportado} onClick={() => checar("entrada")} style={grande(C.brand, puedeEntrada && soportado)}>{ocupado ? "Verificando…" : "Registrar entrada"}</button>
             <button disabled={!puedeSalida || !soportado} onClick={() => checar("salida")} style={grande(C.ink, puedeSalida && soportado)}>{ocupado ? "Verificando…" : "Registrar salida"}</button>
           </div>
-          {!datos.configurado && <div style={{ fontSize: 12, color: C.bad, marginTop: 10 }}>Todavía no está configurada la red del lugar de trabajo. Pídele a un administrador que la registre en Configuración de cuenta → Checador.</div>}
+          {!datos.configurado && <div style={{ fontSize: 12, color: C.bad, marginTop: 10 }}>Todavía no está configurada la red del lugar de trabajo. Pídele a un administrador que la registre en Administración → Checador.</div>}
         </div>
       )}
 

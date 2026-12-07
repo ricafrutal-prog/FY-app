@@ -79,6 +79,7 @@ const COLLECTIONS = new Set([
   "tesoreria_saldo",          // Tesorería: saldo inicial (un solo documento, se pide la primera vez)
   "tesoreria_arqueos",        // Tesorería: arqueos del efectivo físico contra el saldo del sistema
   "nominas_semanas",          // Nóminas: un documento por semana (viernes a jueves) con todos los empleados
+  "cotizaciones_almacen",     // Cotizaciones: solicitudes de compra con varias opciones (tiendas) para comparar precio
 ]);
 // Nóminas: mismo acceso que Tesorería (nivel alto y medio). El nivel medio puede capturar y
 // guardar borradores, pero no tocar una semana ya finalizada ni borrarla.
@@ -90,7 +91,7 @@ const AREAS_PERSONAL = { oficina: "Oficina", almacen: "Almacén", produccion: "P
 // Tesorería: la ven y capturan los niveles alto y medio (administradores y Jesús). Editar o
 // borrar lo ya capturado es solo del nivel alto (desde Configuración de cuenta).
 const TESORERIA_COLECCIONES = new Set(["tesoreria_capturas", "tesoreria_saldo", "tesoreria_arqueos"]);
-const LISTS = new Set(["encargados_tesoreria", "categorias_tesoreria", "subcategorias_tesoreria", "detalles_tesoreria", "nombres_tesoreria", "nombresRecibeEfectivoAI","sucursalesAI", "nombresEntregaAI", "nombresRecibeAI", "terminacionesAI", "responsables_sucursal", "empleados_asistencia", "ruta_cortes"]);
+const LISTS = new Set(["encargados_tesoreria", "categorias_tesoreria", "subcategorias_tesoreria", "detalles_tesoreria", "nombres_tesoreria", "conceptos_nomina_tesoreria", "conceptos_servicio_tesoreria", "estados_tesoreria", "nombresRecibeEfectivoAI","sucursalesAI", "nombresEntregaAI", "nombresRecibeAI", "terminacionesAI", "responsables_sucursal", "empleados_asistencia", "ruta_cortes"]);
 // Listas que un usuario "sucursal" puede LEER (nunca reemplazar/borrar toda
 // la lista — eso lo hace el admin desde Gestión). Por ejemplo el catálogo de
 // responsables que aparece como selector al capturar un corte.
@@ -175,6 +176,21 @@ function checkCollectionRole(req, res, next) {
     const u = req.user?.username;
     const denegar = () => res.status(403).json({ error: "No tienes permiso para esto" });
     if (req.user.role !== "admin" || !(DUENOS.has(u) || u === "jesus_segura")) return denegar();
+    // Capturas "en proceso" (borradores): el nivel medio también puede seguir guardándolas, finalizarlas o descartarlas.
+    // Una captura ya finalizada solo la cambia el nivel alto.
+    if ((req.method === "PUT" || req.method === "DELETE") && req.params.name === "tesoreria_capturas" && !DUENOS.has(u)) {
+      getItem(req.params.name, req.params.id)
+        .then((ya) => ((ya && ya.estado === "proceso") || (!ya && req.method === "PUT" && req.body?.estado === "proceso") ? next() : denegar()))
+        .catch(() => res.status(500).json({ error: "Error del servidor" }));
+      return;
+    }
+    // Nivel medio puede completar una sola vez los folios iniciales en el documento del saldo (si aún no los tiene).
+    if (req.method === "PUT" && req.params.name === "tesoreria_saldo" && !DUENOS.has(u)) {
+      getItem(req.params.name, req.params.id)
+        .then((ya) => (ya && ya.folioIngreso == null && req.body?.folioIngreso != null && Number(req.body?.monto) === Number(ya.monto) ? next() : denegar()))
+        .catch(() => res.status(500).json({ error: "Error del servidor" }));
+      return;
+    }
     if (req.method !== "GET" && req.method !== "POST" && !DUENOS.has(u)) return denegar();
     // El saldo inicial se captura una sola vez; cambiarlo después es del nivel alto.
     if (req.method === "POST" && req.params.name === "tesoreria_saldo" && !DUENOS.has(u)) {

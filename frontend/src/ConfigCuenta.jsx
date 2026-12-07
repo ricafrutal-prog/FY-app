@@ -26,7 +26,7 @@ export function opcionesConfig() {
     out.push({ key: "checador", titulo: "Checador en el celular", desc: "Red y ubicación de cada sucursal, y el celular de cada empleado", Icono: Smartphone });
   }
   if (DUENOS.has(u)) out.push({ key: "tesoreria", titulo: "Tesorería", desc: "Responsables de la captura, saldo inicial, y editar o eliminar capturas", Icono: Landmark });
-  if (RUTA_CORTES_USUARIOS.has(u)) out.push({ key: "categorias", titulo: "Categorías de Tesorería", desc: "Opciones de Categoría, Subcategoría, Detalle y Nombre para capturar", Icono: ListTree });
+  if (RUTA_CORTES_USUARIOS.has(u)) out.push({ key: "categorias", titulo: "Categorías de Tesorería", desc: "Opciones de Área general, Centro de costo, Categoría y Responsable para capturar", Icono: ListTree });
   return out;
 }
 
@@ -42,7 +42,7 @@ export default function ConfigCuentaContenido({ onAbrirHorarios, extra = null })
   if (verChecador) {
     return (
       <div>
-        <button onClick={() => setVerChecador(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Configuración de cuenta</button>
+        <button onClick={() => setVerChecador(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
         <Checador />
       </div>
     );
@@ -50,7 +50,7 @@ export default function ConfigCuentaContenido({ onAbrirHorarios, extra = null })
   if (verCategorias) {
     return (
       <div>
-        <button onClick={() => setVerCategorias(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Configuración de cuenta</button>
+        <button onClick={() => setVerCategorias(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
         <CategoriasTesoreria />
       </div>
     );
@@ -58,7 +58,7 @@ export default function ConfigCuentaContenido({ onAbrirHorarios, extra = null })
   if (verTesoreria) {
     return (
       <div>
-        <button onClick={() => setVerTesoreria(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Configuración de cuenta</button>
+        <button onClick={() => setVerTesoreria(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
         <TesoreriaAdmin />
       </div>
     );
@@ -66,18 +66,18 @@ export default function ConfigCuentaContenido({ onAbrirHorarios, extra = null })
   if (verAsistencia) {
     return (
       <div>
-        <button onClick={() => setVerAsistencia(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Configuración de cuenta</button>
+        <button onClick={() => setVerAsistencia(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
         <AsistenciaAdmin />
       </div>
     );
   }
   return (
     <div>
-      <h1 style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", margin: "0 0 20px", color: C.ink }}>Configuración de cuenta</h1>
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(280px, 380px) 1fr", gap: 24, alignItems: "start" }}>
-        <div style={{ display: "grid", gap: 10 }}>
+      <h1 style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", margin: "0 0 20px", color: C.ink }}>Administración</h1>
+      <div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(320px, 1fr))", gap: 12, alignItems: "stretch" }}>
           {opciones.map(({ key, titulo, desc, Icono }) => (
-            <button key={key} onClick={() => abrir(key)} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 12, padding: "14px 16px", cursor: "pointer", fontFamily: "inherit" }}>
+            <button key={key} onClick={() => abrir(key)} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", height: "100%", boxSizing: "border-box", textAlign: "left", background: "#fff", border: `1px solid ${C.line}`, borderRadius: 12, padding: "14px 16px", cursor: "pointer", fontFamily: "inherit" }}>
               <Icono size={20} color={C.brand} />
               <div>
                 <div style={{ fontSize: 13.5, fontWeight: 700, color: C.ink }}>{titulo}</div>
@@ -88,7 +88,6 @@ export default function ConfigCuentaContenido({ onAbrirHorarios, extra = null })
           {extra}
           {opciones.length === 0 && !extra && <div style={{ background: "#fff", border: `1px dashed ${C.line}`, borderRadius: 12, padding: 16, fontSize: 12.5, color: C.muted }}>Por ahora no hay opciones de configuración disponibles para tu cuenta.</div>}
         </div>
-        <div />
       </div>
       {verRuta && <RutaCortesModal onCerrar={() => setVerRuta(false)} />}
     </div>

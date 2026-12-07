@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, Fragment } from "react";
+import { useState, useMemo, useEffect, useRef, Fragment, cloneElement } from "react";
 import { createPortal } from "react-dom";
 import * as Icons from "lucide-react";
 import * as XLSX from "xlsx";
@@ -12,9 +12,11 @@ import Pendientes from "./Pendientes.jsx";
 import Procesos from "./Procesos.jsx";
 import ChecadorPropio from "./ChecadorPropio.jsx";
 import VentasSucursales from "./VentasSucursales.jsx";
-import MontoInput from "./MontoInput.jsx";
+import MontoInput, { formatoMonto } from "./MontoInput.jsx";
 import { jornadaNeta, DIAS_NOMINA, SUCURSAL_FUERA, AREAS_PERSONAL, esAreaFuera, ordenGrupo, CONCEPTOS_NOMINA, etiquetaSemana, idSemana, semanasRecientes, ultimaSemanaCompleta, calcularFila, filaDeEmpleado, claveFila, totalNomina, autocompletarHoras, DIAS_GETDAY_NOMINA, DIAS_SEMANA_LMD, DIAS_LABORALES_DEFECTO, diasLaborales, textoDias } from "./nominaUtil";
-import { SALDO_ID, movimientoVacio, tesNum, limpiarMonto, soloDigitos, movimientoValido, totalesDe, saldoActual, columnasMovimientos, saldoAntesDe, saldosCorridos, movimientoDeEntrega, diferenciaEntrega, diasDesde, etiquetaEntrega, camposLigados, esLigado, gastosPorComprobar, movimientoGastoPorComprobar, movimientoCierreGC } from "./tesoreriaUtil";
+import { colorVisible, useModoOscuro } from "./coloresEstado";
+import { registrarArqueo } from "./arqueoCompartido";
+import { SALDO_ID, movimientoVacio, tesNum, limpiarMonto, soloDigitos, movimientoValido, totalesDe, saldoActual, columnasMovimientos, saldoAntesDe, saldosCorridos, movimientoDeEntrega, diferenciaEntrega, diasDesde, etiquetaEntrega, camposLigados, esLigado, gastosPorComprobar, movimientoGastoPorComprobar, movimientoCierreGC, ultimosFolios, foliosDeRenglones, tipoMovimiento } from "./tesoreriaUtil";
 import { useSidebarOculta, PanelCabecera, BotonMostrarBarra } from "./SidebarToggle.jsx";
 import { RUTA_POR_DEFECTO, construirRuta, rutaNorm, rutaCoincide } from "./rutaCortes";
 import { ESTATUS_CON_HORAS, ESTATUS_COLOR, NOMBRES_DIA, fechaDDMMAAAA, diaDeSemana, fmtHoras, horasDeRegistro, mesActual, semanasDelMes, resumenEmpleado, personalDeSucursal, semanasEntre, estatusPersona, rotacionSucursal, finDeMes, MOTIVOS_BAJA, fechaLocalISO, UMBRAL_ALERTA, UMBRAL_BAJA, VENTANA_ALERTA_DIAS, horarioDe, horasEsperadas, estatusEfectivo, diferenciaHoras, minutosTarde, TOLERANCIA_MIN } from "./asistenciaUtil";
@@ -534,6 +536,7 @@ const DEPTOS = [
   { key: "control_interno", nombre: "Control interno", iconName: "ShieldAlert", activo: true, soloUsuarios: true },
   { key: "tesoreria", nombre: "Tesorería", iconName: "Landmark", activo: true, soloUsuarios: true },
   { key: "nominas", nombre: "Nóminas", iconName: "Banknote", activo: true, soloUsuarios: true },
+  { key: "cotizaciones", nombre: "Cotizaciones", iconName: "ShoppingCart", activo: true, soloUsuarios: true },
 ];
 // "soloUsuarios": el departamento solo aparece para las cuentas de CONC_USUARIOS.
 // Cuentas de nivel bajo que solo ven Gestión › Nóminas (nada más).
@@ -853,7 +856,8 @@ export default function App({ onCerrarSesion }) {
       {depto === "control_interno" && CONC_USUARIOS.has(getUsername()) && <ControlInterno onCerrarSesion={onCerrarSesion} />}
       {depto === "tesoreria" && CONC_USUARIOS.has(getUsername()) && <Tesoreria onCerrarSesion={onCerrarSesion} />}
       {depto === "nominas" && puedeNominas() && <Nominas onCerrarSesion={onCerrarSesion} />}
-      {depto !== "nominas" && depto !== "tesoreria" && depto !== "control_interno" && depto !== "inicio" && depto !== "ventas_sucursales" && depto !== "mantenimiento" && depto !== "franquicias" && depto !== "capital_humano" && depto !== "sucursales_propias" && depto !== "inventarios" && depto !== "video_vigilancia" && depto !== "remodelaciones" && depto !== "auditoria_interna" && depto !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === depto)} onCerrarSesion={onCerrarSesion} />}
+      {depto === "cotizaciones" && CONC_USUARIOS.has(getUsername()) && <CotizacionesPantalla onCerrarSesion={onCerrarSesion} />}
+      {depto !== "nominas" && depto !== "cotizaciones" && depto !== "tesoreria" && depto !== "control_interno" && depto !== "inicio" && depto !== "ventas_sucursales" && depto !== "mantenimiento" && depto !== "franquicias" && depto !== "capital_humano" && depto !== "sucursales_propias" && depto !== "inventarios" && depto !== "video_vigilancia" && depto !== "remodelaciones" && depto !== "auditoria_interna" && depto !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === depto)} onCerrarSesion={onCerrarSesion} />}
       {depto === "mantenimiento" && (<>
 
       {/* barra superior */}
@@ -1428,10 +1432,10 @@ function Tareas({ onCerrarSesion }) {
   );
 }
 
-function TField({ label, hint, children }) {
+function TField({ label, hint, children, espacio = 0 }) {
   return (
     <label style={{ display: "block" }}>
-      <div style={{ fontSize: 11.5, fontWeight: 600, color: T.inkSoft }}>{label}</div>
+      <div style={{ fontSize: 11.5, fontWeight: 600, color: T.inkSoft, marginBottom: espacio }}>{label}</div>
       {hint && <div style={{ fontSize: 10.5, color: T.muted, marginBottom: 4 }}>{hint}</div>}
       {children}
     </label>
@@ -3782,7 +3786,7 @@ function AIBotonNuevo({ label, enProceso, mensaje, onClick }) {
 /* ---- Panel 1: Recepción de Cortes ---- */
 /* Select de nombre con menú de tres puntos (al pasar el mouse) para agregar o eliminar
    opciones de la lista, sin salir del campo. */
-function AISelectorNombre({ label, valor, onChange, opciones, onAgregar, onEliminar, placeholder }) {
+function AISelectorNombre({ label, valor, onChange, opciones, onAgregar, onEliminar, placeholder, espacio = 0 }) {
   const [hover, setHover] = useState(false);
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [agregando, setAgregando] = useState(false);
@@ -3811,7 +3815,7 @@ function AISelectorNombre({ label, valor, onChange, opciones, onAgregar, onElimi
   };
 
   return (
-    <TField label={label}>
+    <TField label={label} espacio={espacio}>
       <div ref={contenedorRef} style={{ position: "relative", display: "flex", alignItems: "center", gap: 2 }} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
         <select value={valor} onChange={(e) => onChange(e.target.value)} className="sel" style={{ ...sx.sel, flex: 1, minWidth: 0 }}>
           <option value="" disabled>{placeholder}</option>
@@ -6828,27 +6832,100 @@ function ControlInterno({ onCerrarSesion }) {
    La primera vez se pide el saldo inicial; después el saldo se mueve solo con los movimientos.
    Editar o borrar lo ya capturado se hace en Configuración de cuenta › Tesorería (nivel alto).
    ============================================================ */
-const TES_COLS = "78px repeat(3, minmax(0, 1fr)) minmax(0, 1.2fr) minmax(0, 2.4fr) 110px 110px 112px 26px";
+// Columnas que se encogen según el ancho disponible; el mínimo total (~820px) cabe en laptops y todo se ve completo, incluido Saldo y la X.
+const TES_COLS = "52px repeat(3, minmax(70px, 1fr)) minmax(80px, 1.1fr) minmax(120px, 2fr) minmax(88px, 104px) minmax(88px, 104px) minmax(88px, 104px) 22px";
 const TES_ORDEN = ["folio", "categoria", "subcategoria", "detalle", "nombre", "concepto", "ingreso", "egreso"];
-const TES_ROTULOS = { folio: "Folio", categoria: "Categoría", subcategoria: "Subcategoría", detalle: "Detalle", nombre: "Nombre", concepto: "Concepto", ingreso: "Ingreso", egreso: "Egreso" };
+const TES_ROTULOS = { folio: "Folio", categoria: "Área general", subcategoria: "Centro de costo", detalle: "Categoría", nombre: "Responsable", concepto: "Concepto", estado: "Estado", ingreso: "Ingreso", egreso: "Egreso" };
 const CATALOGO_TES = ["categoria", "subcategoria", "detalle", "nombre"]; // se eligen de las listas de Configuración de cuenta › Categorías de Tesorería
 const tesDosPalabras = (t) => { const p = t.split(/\s+/); return p.length > 2 ? p.slice(0, 2).join(" ") : t; };
+const tesNorm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+// Autocompleta contra una lista: valor exacto; si no, el que empieza con lo escrito; si no, el único que lo contenga ("" si nada coincide).
+const tesAutocompletar = (texto, ops) => {
+  const q = tesNorm(texto);
+  if (!q) return "";
+  const contienen = ops.filter((o) => tesNorm(o).includes(q));
+  return ops.find((o) => tesNorm(o) === q) || ops.find((o) => tesNorm(o).startsWith(q)) || (contienen.length === 1 ? contienen[0] : "");
+};
+// Borradores de captura: documentos de "tesoreria_capturas" con estado "proceso". No cuentan para saldo ni folios.
+const documentoBorrador = (d, id, creadoEn) => ({
+  id, estado: "proceso", fecha: d.fecha || fechaLocalISO(), encargado: d.encargado || "",
+  ...(d.saldoInicial != null ? { saldoInicial: d.saldoInicial } : {}),
+  ...(d.folioIngreso != null ? { folioIngreso: d.folioIngreso, folioEgreso: d.folioEgreso } : {}),
+  movimientos: (d.movimientos || []).map((m) => ({ ...m, folio: "" })),
+  creadoEn: creadoEn || new Date().toISOString(), actualizadoEn: new Date().toISOString(), creadoPor: getUsername(),
+});
+// Guardado directo (sin pasar por el estado de React): sirve cuando la pantalla ya se está cerrando.
+const guardarBorradorDirecto = (doc) => apiFetch(`/api/collections/tesoreria_capturas/${doc.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc), keepalive: true }).catch(() => {});
+// Categoría "NÓMINA" (o "NÓMINA / SEMANAL"…): el Concepto pasa a ser la persona a quien se le aplica.
+const tesEsNomina = (detalle) => tesNorm(String(detalle || "").split("/")[0]) === "nomina";
+// NÓMINA con concepto elegido (NÓMINA / SEMANAL…): el Concepto del movimiento es la persona. Con NÓMINA a secas (pagos sin desglosar) el Concepto es texto libre.
+// SERVICIO (agua, luz, internet, teléfono…): igual que NÓMINA despliega sus conceptos, pero el Concepto del movimiento sigue siendo texto libre.
+const tesEsServicio = (detalle) => ["servicio", "servicios"].includes(tesNorm(String(detalle || "").split("/")[0]));
+const tesTieneConceptos = (detalle) => tesEsNomina(detalle) || tesEsServicio(detalle);
+const tesNominaPersona = (detalle) => tesEsNomina(detalle) && !!String(detalle || "").split("/")[1]?.trim();
 
-function TesoreriaForm({ inicial, pideSaldo, saldoInicialDia, pendientes = [], catalogo = {}, todasCapturas = [], encargados, onAgregarEncargado, onEliminarEncargado, onSiguiente, onCancelar }) {
+function TesoreriaForm({ inicial, pideSaldo, pideFolios, folioBase, saldoInicialDia, pendientes = [], catalogo = {}, conceptosNomina = [], conceptosServicio = [], personas = [], estados = [], todasCapturas = [], encargados, onAgregarEncargado, onEliminarEncargado, onSiguiente, onGuardarBorrador, onCancelar }) {
   const [fecha, setFecha] = useState(inicial?.fecha || fechaLocalISO());
   const [encargado, setEncargado] = useState(inicial?.encargado || "");
   const [saldo, setSaldo] = useState(inicial?.saldoInicial != null ? String(inicial.saldoInicial) : "");
+  const [folioI, setFolioI] = useState(inicial?.folioIngreso != null ? String(inicial.folioIngreso) : "");
+  const [folioE, setFolioE] = useState(inicial?.folioEgreso != null ? String(inicial.folioEgreso) : "");
   const [movs, setMovs] = useState(inicial?.movimientos?.length
     ? inicial.movimientos.map((m) => ({ ...m, ingreso: m.ingreso ? String(m.ingreso) : "", egreso: m.egreso ? String(m.egreso) : "" }))
-    : [movimientoVacio()]);
+    : []);
   const pendienteFoco = useRef(null);
+  // Borrador: si se sale sin guardar ni cancelar (cambiar de sección, recargar, cerrar), lo capturado queda "en proceso".
+  const draftId = useRef(inicial?.draftId || `tes-b-${Date.now()}`);
+  const creadoEnRef = useRef(inicial?.creadoEn || inicial?.borradorCreadoEn || new Date().toISOString());
+  const salidaIntencional = useRef(false);
+  const datosRef = useRef({});
+  datosRef.current = { fecha, encargado, saldo, folioI, folioE, movs, pideSaldo, pideFolios };
+  const docBorrador = () => {
+    const d = datosRef.current;
+    return documentoBorrador({ fecha: d.fecha, encargado: d.encargado, saldoInicial: d.pideSaldo && String(d.saldo).trim() !== "" ? tesNum(d.saldo) : null, ...(d.pideFolios ? { folioIngreso: tesNum(d.folioI), folioEgreso: tesNum(d.folioE) } : {}), movimientos: d.movs }, draftId.current, creadoEnRef.current);
+  };
+  useEffect(() => {
+    const salir = () => { if (salidaIntencional.current || !datosRef.current.movs.length) return; guardarBorradorDirecto(docBorrador()); };
+    window.addEventListener("beforeunload", salir);
+    return () => { window.removeEventListener("beforeunload", salir); salir(); };
+  }, []);
+  const [foco, setFoco] = useState(null);       // "fila-campo" del monto que se está escribiendo (se ve con $ y comas al salir)
+  const opcionesDe = (detalle) => (tesEsServicio(detalle) ? conceptosServicio : conceptosNomina); // conceptos que se despliegan según la categoría
+  const [menuNom, setMenuNom] = useState(null); // { i, x, y }: menú de conceptos de NÓMINA abierto en esa fila
+  const [pop, setPop] = useState(null); // { k: "estado" | "gc", i, x, y }: menús flotantes del renglón i
+  useEffect(() => {
+    if (!pop) return;
+    const cerrar = (e) => { if (e.target && e.target.closest && e.target.closest("[data-pop]") && e.type !== "resize") return; setPop(null); };
+    window.addEventListener("mousedown", cerrar);
+    window.addEventListener("scroll", cerrar, true);
+    window.addEventListener("resize", cerrar);
+    return () => { window.removeEventListener("mousedown", cerrar); window.removeEventListener("scroll", cerrar, true); window.removeEventListener("resize", cerrar); };
+  }, [pop]);
+  const [hoverFila, setHoverFila] = useState(null); // fila sobre la que está el cursor (muestra los 3 puntitos)
+  const [menuFila, setMenuFila] = useState(null);   // { i, x, y }: menú "Eliminar" abierto en esa fila
+  useEffect(() => {
+    if (!menuFila) return;
+    const cerrar = (e) => { if (e.target && e.target.closest && e.target.closest("[data-fila-menu]") && e.type !== "resize") return; setMenuFila(null); };
+    window.addEventListener("mousedown", cerrar);
+    window.addEventListener("scroll", cerrar, true);
+    window.addEventListener("resize", cerrar);
+    return () => { window.removeEventListener("mousedown", cerrar); window.removeEventListener("scroll", cerrar, true); window.removeEventListener("resize", cerrar); };
+  }, [menuFila]);
+  useEffect(() => {
+    if (!menuNom) return;
+    const cerrar = (e) => { if (e.target && e.target.closest && e.target.closest("[data-nomina-menu]") && e.type !== "resize") return; setMenuNom(null); };
+    window.addEventListener("mousedown", cerrar);
+    window.addEventListener("scroll", cerrar, true);
+    window.addEventListener("resize", cerrar);
+    return () => { window.removeEventListener("mousedown", cerrar); window.removeEventListener("scroll", cerrar, true); window.removeEventListener("resize", cerrar); };
+  }, [menuNom]);
 
   useEffect(() => {
     if (!pendienteFoco.current) return;
     const { fila, campo } = pendienteFoco.current;
     pendienteFoco.current = null;
     const el = document.querySelector(`[data-tes="${fila}-${campo}"]`);
-    if (el) el.focus();
+    if (el) { el.focus(); if (campo === "folio" && el.tagName === "BUTTON") el.click(); } // renglón de cierre: abre la lista de folios por enlazar
   });
 
   const poner = (i, campo, valor) => setMovs((p) => p.map((m, idx) => {
@@ -6859,68 +6936,242 @@ function TesoreriaForm({ inicial, pideSaldo, saldoInicialDia, pendientes = [], c
     if (campo === "egreso") { const v = limpiarMonto(valor); return { ...m, egreso: v, ingreso: v ? "" : m.ingreso }; }
     return { ...m, [campo]: valor };
   }));
-  const agregar = () => { pendienteFoco.current = { fila: movs.length, campo: "folio" }; setMovs((p) => [...p, movimientoVacio()]); };
+  // "+ Ingreso" / "+ Egreso": el tipo decide cuál numeración de folio lleva el renglón.
+  const agregar = (tipo = "ingreso") => { pendienteFoco.current = { fila: movs.length, campo: "categoria" }; setMovs((p) => [...p, { ...movimientoVacio(), tipo }]); };
   // Entrega de efectivo para gastos que se comprueban después: sale de caja hoy y queda abierta con folio GC-n.
   const agregarGC = () => {
     const fila = movimientoGastoPorComprobar();
-    pendienteFoco.current = { fila: movs.length, campo: "folio" };
-    setMovs((p) => (p.length === 1 && !p[0].folio && !p[0].concepto && !tesNum(p[0].ingreso) && !tesNum(p[0].egreso) ? [fila] : [...p, fila]));
+    pendienteFoco.current = { fila: movs.length, campo: "categoria" };
+    setMovs((p) => [...p, fila]);
   };
+  // "+ Gasto comprobado": ingreso con lo que sobró de un gasto por comprobar; en el folio se elige cuál se está cerrando.
+  const agregarCierre = () => { pendienteFoco.current = { fila: movs.length, campo: "folio" }; setMovs((p) => [...p, { ...movimientoVacio(), tipo: "ingreso", gcTipo: "cierre" }]); };
+  // Tecla "+": agrega otro renglón igual al último (ingreso, egreso o gasto por comprobar), con su siguiente folio.
+  const agregarComoUltimoRef = useRef(null);
+  agregarComoUltimoRef.current = () => {
+    const ult = movs[movs.length - 1];
+    if (ult && ult.gcTipo === "entrega") agregarGC();
+    else if (ult && ult.gcTipo === "cierre") agregarCierre();
+    else agregar((ult && tipoMovimiento(ult)) || "ingreso");
+  };
+  useEffect(() => {
+    const alTeclear = (e) => {
+      if (e.key !== "+" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target;
+      const ds = t && t.getAttribute ? t.getAttribute("data-tes") : null;
+      const campoLibre = t && ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) && (!ds || ds.endsWith("-concepto")); // fecha, encargado… o el concepto escrito a mano
+      if (campoLibre) return;
+      e.preventDefault();
+      agregarComoUltimoRef.current && agregarComoUltimoRef.current();
+    };
+    window.addEventListener("keydown", alTeclear);
+    return () => window.removeEventListener("keydown", alTeclear);
+  }, []);
   // Recibir una entrega de efectivo de Cortes: agrega su renglón de ingreso con el folio de la entrega.
   const [verEntregas, setVerEntregas] = useState(false);
   const enUso = new Set(movs.filter((m) => m.entregaId != null).map((m) => String(m.entregaId)));
   const porElegir = pendientes.filter((s) => !enUso.has(String(s.id)));
   const recibirEntrega = (s) => {
     const fila = movimientoDeEntrega(s);
-    setMovs((p) => (p.length === 1 && !p[0].folio && !p[0].concepto && !tesNum(p[0].ingreso) && !tesNum(p[0].egreso) ? [fila] : [...p, fila]));
+    // Si el valor existe en las listas de Configuración de cuenta (sin importar mayúsculas ni acentos), se usa tal cual está ahí.
+    const norm = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").trim().toLowerCase();
+    for (const c of CATALOGO_TES) { const hallado = (catalogo[c] || []).find((o) => norm(o) === norm(fila[c])); if (hallado) fila[c] = hallado; }
+    setMovs((p) => [...p, fila]);
     setVerEntregas(false);
   };
   // Categoría, subcategoría, detalle y nombre solo admiten lo dado de alta en Configuración de cuenta:
   // al salir del campo se acomoda al valor exacto de la lista, o se vacía si no existe.
+  // Renglón que viene de una entrega de Cortes o que cierra un gasto por comprobar: sus datos vienen fijos.
+  const bloqueada = (m) => m.entregaId != null || (m.gcTipo === "cierre" && m.gcId != null);
+  const estBloq = (m) => (bloqueada(m) ? { pointerEvents: "none", background: T.paper, color: T.inkSoft } : {});
   const validarCatalogo = (i, c) => setMovs((p) => p.map((m, idx) => {
-    if (idx !== i || m.entregaId != null) return m;
+    if (idx !== i || bloqueada(m)) return m;
     const v = String(m[c] || "").trim();
+    // Si la categoría resulta NÓMINA, el concepto debe ser una persona de la lista; si no lo es, se vacía.
+    const conPersona = (x) => (tesNominaPersona(x.detalle) && !personas.some((p) => tesNorm(p) === tesNorm(x.concepto)) ? { ...x, concepto: "" } : x);
     if (!v) return m[c] === "" ? m : { ...m, [c]: "" };
-    const hallado = (catalogo[c] || []).find((o) => o.toLowerCase() === v.toLowerCase());
-    return { ...m, [c]: hallado || "" };
+    // Categoría con concepto de nómina: "NÓMINA / SEMANAL" (se autocompleta cada parte).
+    if (c === "detalle" && v.includes("/")) {
+      const [b, ...r] = v.split("/");
+      const base = tesAutocompletar(b, catalogo.detalle || []);
+      if (base && tesTieneConceptos(base)) {
+        const sub = tesAutocompletar(r.join("/"), opcionesDe(base));
+        return conPersona({ ...m, detalle: sub ? `${base} / ${sub}` : base });
+      }
+    }
+    // Autocompleta: valor exacto; si no, el que empieza con lo escrito (la primera opción); si no, el único que lo contenga.
+    const hallado = tesAutocompletar(v, catalogo[c] || []);
+    const nuevo = { ...m, [c]: hallado || "" };
+    return c === "detalle" ? conPersona(nuevo) : nuevo;
   }));
-  const quitar = (i) => setMovs((p) => (p.length > 1 ? p.filter((_, idx) => idx !== i) : p));
+  // Concepto de una fila de NÓMINA: solo personas de la lista (se autocompleta al salir del campo).
+  const validarPersona = (i) => setMovs((p) => p.map((m, idx) => (idx !== i ? m : { ...m, concepto: tesAutocompletar(m.concepto, personas) })));
+  const elegirConceptoNomina = (i, op) => {
+    setMovs((p) => p.map((m, idx) => (idx !== i ? m : { ...m, detalle: `${String(m.detalle || "").split("/")[0].trim()} / ${op}` })));
+    setMenuNom(null);
+    pendienteFoco.current = { fila: i, campo: "nombre" };
+  };
+  // "SN" = sin número: egresos/ingresos que no traen folio. Solo en ingresos y egresos normales.
+  const puedeSN = (m) => !m.gcTipo && m.entregaId == null;
+  const alternarSN = (i) => setMovs((p) => p.map((m, idx) => (idx === i && puedeSN(m) ? { ...m, folioSN: !m.folioSN } : m)));
+  const quitar = (i) => setMovs((p) => p.filter((_, idx) => idx !== i));
   const enfocar = (fila, campo) => { const el = document.querySelector(`[data-tes="${fila}-${campo}"]`); if (el) el.focus(); };
+  // Posición de un menú flotante: dentro de la pantalla; si abajo no cabe, se abre hacia arriba.
+  const estiloPop = (q, ancho, max) => {
+    const vh = window.innerHeight, vw = window.innerWidth;
+    const left = Math.max(8, Math.min(q.x, vw - ancho - 8));
+    const abajo = vh - q.y - 8, arriba = (q.t != null ? q.t : q.y) - 8;
+    if (abajo >= Math.min(max, 160) || abajo >= arriba) return { left, top: q.y, maxHeight: Math.max(80, Math.min(max, abajo)) };
+    return { left, bottom: vh - (q.t != null ? q.t : q.y), maxHeight: Math.max(80, Math.min(max, arriba)) };
+  };
+  useEffect(() => {
+    if (menuNom && menuNom.teclado) { const id = setTimeout(() => { const b = document.querySelector("div[data-nomina-menu] button"); if (b) b.focus(); }, 0); return () => clearTimeout(id); }
+  }, [menuNom]);
+  useEffect(() => {
+    if (pop && pop.teclado) { const id = setTimeout(() => { const b = document.querySelector("div[data-pop] button"); if (b) b.focus(); }, 0); return () => clearTimeout(id); }
+  }, [pop]);
+  const tecleoEstado = (e) => {
+    const bs = [...document.querySelectorAll("div[data-pop] button")];
+    const k = bs.indexOf(e.target);
+    if (e.key === "ArrowDown") { e.preventDefault(); (bs[k + 1] || bs[0]).focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (bs[k - 1] || bs[bs.length - 1]).focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); const f = pop && pop.i, kk = pop && pop.k; setPop(null); if (f != null) enfocar(f, kk === "gc" ? "ingreso" : "concepto"); }
+  };
+  const tecleoMenuNom = (e) => {
+    const bs = [...document.querySelectorAll("div[data-nomina-menu] button")];
+    const k = bs.indexOf(e.target);
+    if (e.key === "ArrowDown") { e.preventDefault(); (bs[k + 1] || bs[0]).focus(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); (bs[k - 1] || bs[bs.length - 1]).focus(); }
+    else if (e.key === "Escape") { e.preventDefault(); const f = menuNom && menuNom.i; setMenuNom(null); if (f != null) enfocar(f, "nombre"); } // Esc: NÓMINA sin concepto (pago sin desglosar), sigue al Responsable
+  };
   const alTeclear = (e, i, campo) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
+    // Concepto de un "+ Gasto por comprobar": Enter abre la flechita de estados.
+    if (campo === "concepto" && movs[i] && movs[i].gcTipo === "entrega") {
+      const r = e.currentTarget.getBoundingClientRect();
+      setPop({ k: "estado", i, x: Math.max(8, r.right - 190), y: r.bottom + 4, t: r.top - 4, teclado: true });
+      return;
+    }
+    // NÓMINA en Categoría: Enter abre la lista de conceptos de nómina (como la flechita) en vez de saltar al Responsable.
+    if (campo === "detalle" && movs[i] && movs[i].entregaId == null) {
+      const v = String(movs[i].detalle || "");
+      const base = tesAutocompletar(v.split("/")[0], catalogo.detalle || []);
+      if (base && tesTieneConceptos(base) && !v.includes("/")) {
+        validarCatalogo(i, "detalle");
+        const r = e.currentTarget.getBoundingClientRect();
+        setMenuNom({ i, x: Math.max(8, r.right - 230), y: r.bottom + 4, t: r.top - 4, teclado: true });
+        return;
+      }
+    }
     const k = TES_ORDEN.indexOf(campo);
     if (k < TES_ORDEN.length - 1) enfocar(i, TES_ORDEN[k + 1]);
-    else if (i === movs.length - 1) agregar();
-    else enfocar(i + 1, "folio");
+    else if (i === movs.length - 1) { const u = movs[i]; if (u.gcTipo === "entrega") agregarGC(); else if (u.gcTipo === "cierre") agregarCierre(); else agregar(tipoMovimiento(u) || "ingreso"); } // otro renglón igual al que se estaba capturando
+    else enfocar(i + 1, "categoria");
   };
 
+  // Folios consecutivos: ingresos y egresos llevan numeración aparte; se asignan solos según el monto capturado.
+  const ultimos = useMemo(() => ultimosFolios(todasCapturas, folioBase?.desde), [todasCapturas, folioBase?.desde]);
+  const inicioI = pideFolios ? tesNum(folioI) : folioBase?.i, inicioE = pideFolios ? tesNum(folioE) : folioBase?.e;
+  const foliosF = foliosDeRenglones(movs, inicioI, inicioE, ultimos);
+  const movsF = movs.map((m, i) => ({ ...m, folio: foliosF[i].folio }));
+  const oscuro = useModoOscuro();
+  const colorEstado = (m) => { const c = (estados.find((e) => e.nombre === m.estado) || {}).color; return c ? colorVisible(c, oscuro) : undefined; };
+  // Gastos por comprobar que todavía se pueden cerrar: los abiertos de capturas finalizadas + los que se agregaron en esta misma captura.
+  const gcDisponibles = (paraFila) => {
+    const usados = new Set(movs.map((m, j) => (j !== paraFila && m.gcTipo === "cierre" && m.gcId != null ? m.gcId : null)).filter(Boolean));
+    const guardados = gastosPorComprobar(todasCapturas).filter((g) => !g.cerrado).map((g) => ({ id: g.id, folio: g.folio, entregado: g.entregado, nombre: g.nombre, concepto: g.concepto, categoria: g.categoria, subcategoria: g.subcategoria, detalle: g.detalle }));
+    const enEsta = movs.map((m, j) => ({ m, j })).filter(({ m, j }) => m.gcTipo === "entrega" && tesNum(m.egreso) > 0 && foliosF[j].folio).map(({ m, j }) => ({ id: m.gcId, folio: foliosF[j].folio, entregado: tesNum(m.egreso), nombre: m.nombre, concepto: m.concepto, categoria: m.categoria, subcategoria: m.subcategoria, detalle: m.detalle }));
+    return [...guardados, ...enEsta].filter((g) => !usados.has(g.id));
+  };
+  const elegirGC = (i, g) => {
+    setMovs((p) => p.map((m, idx) => (idx !== i ? m : { ...m, gcId: g.id, gcFolio: g.folio, gcEntregado: g.entregado, categoria: g.categoria || "", subcategoria: g.subcategoria || "", detalle: g.detalle || "", nombre: g.nombre || "", concepto: g.concepto || "" })));
+    pendienteFoco.current = { fila: i, campo: "ingreso" };
+    setPop(null);
+  };
+  const foliosOk = !pideFolios || (tesNum(folioI) > 0 && tesNum(folioE) > 0);
+
   const saldoOk = !pideSaldo || String(saldo).trim() !== "";
-  const todosValidos = movs.length > 0 && movs.every(movimientoValido);
-  const ok = !!fecha && !!encargado && saldoOk && todosValidos;
+  // Además: con categoría NÓMINA debe elegirse el concepto (semanal, sueldo…), y todo "+ Gasto por comprobar" lleva estado.
+  const faltaEstado = (m) => m.gcTipo === "entrega" && !String(m.estado || "").trim();
+  const todosValidos = movsF.length > 0 && movsF.every((m) => movimientoValido(m) && !faltaEstado(m));
+  const motivoPendiente = movsF.some(faltaEstado) ? "Falta marcar el estado de un gasto por comprobar" : "";
+  const ok = !!fecha && !!encargado && saldoOk && foliosOk && todosValidos;
   const tot = totalesDe(movs);
   const inicioDia = pideSaldo ? tesNum(saldo) : tesNum(saldoInicialDia); // saldo con el que arranca esta captura
   const saldos = saldosCorridos(inicioDia, movs);
+  const guardarYSalir = () => { if (!movs.length) return; salidaIntencional.current = true; onGuardarBorrador(docBorrador()); };
+  const cancelar = () => {
+    if (movs.length && !window.confirm("¿Salir sin guardar? Lo que capturaste en esta pantalla se descartará.")) return;
+    salidaIntencional.current = true;
+    onCancelar();
+  };
   const siguiente = () => {
     if (!ok) return;
+    salidaIntencional.current = true;
     onSiguiente({
+      draftId: draftId.current, borradorCreadoEn: creadoEnRef.current,
       fecha, encargado, saldoInicial: pideSaldo ? tesNum(saldo) : null,
-      movimientos: movs.map((m) => ({ folio: String(m.folio).trim(), categoria: m.categoria.trim(), subcategoria: m.subcategoria.trim(), detalle: m.detalle.trim(), nombre: m.nombre.trim(), concepto: m.concepto.trim(), ingreso: tesNum(m.ingreso), egreso: tesNum(m.egreso), ...camposLigados(m) })),
+      ...(pideFolios ? { folioIngreso: tesNum(folioI), folioEgreso: tesNum(folioE) } : {}),
+      movimientos: movsF.map((m) => (m.gcTipo === "cierre" && m.gcEntregado != null ? { ...m, gcComprobado: Math.round((m.gcEntregado - tesNum(m.ingreso) + tesNum(m.egreso)) * 100) / 100 } : m)).map((m) => ({ folioAuto: true, folio: String(m.folio).trim(), categoria: m.categoria.trim(), subcategoria: m.subcategoria.trim(), detalle: m.detalle.trim(), nombre: m.nombre.trim(), concepto: m.concepto.trim(), ingreso: tesNum(m.ingreso), egreso: tesNum(m.egreso), ...camposLigados(m) })),
     });
   };
   const celda = { ...sx.sel, padding: "7px 8px", fontSize: 12.5, minWidth: 0 };
   return (
     <div style={{ display: "grid", gap: 14 }}>
       {CATALOGO_TES.map((c) => <datalist key={c} id={`tes-dl-${c}`}>{(catalogo[c] || []).map((o) => <option key={o} value={o} />)}</datalist>)}
+      <datalist id="tes-dl-personas">{personas.map((o) => <option key={o} value={o} />)}</datalist>
+      {pop && pop.k === "estado" && (
+        <div data-pop style={{ position: "fixed", ...estiloPop(pop, 190, 260), width: 190, overflowY: "auto", zIndex: 400, background: T.card, border: `1px solid ${T.line}`, borderRadius: 10, boxShadow: "0 10px 30px rgba(0,0,0,.25)", padding: 4 }}>
+          {estados.length === 0 && <div style={{ padding: "8px 10px", fontSize: 12, color: T.muted }}>Aún no hay estados. Agrégalos en Administración › Categorías de Tesorería.</div>}
+          {estados.map((e) => (
+            <button key={e.nombre} type="button" onClick={() => { setMovs((p) => p.map((m, idx) => (idx === pop.i ? { ...m, estado: e.nombre } : m))); pendienteFoco.current = { fila: pop.i, campo: "egreso" }; setPop(null); }} onKeyDown={tecleoEstado} className="rowbtn" style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 7, padding: "8px 10px", fontSize: 12.5, fontWeight: 600, color: T.ink, cursor: "pointer", fontFamily: "inherit" }}><span style={{ width: 10, height: 10, borderRadius: 99, background: e.color ? colorVisible(e.color, oscuro) : T.muted, flexShrink: 0 }} />{e.nombre}</button>
+          ))}
+          {estados.length > 0 && movs[pop.i] && movs[pop.i].estado && <button type="button" onClick={() => { setMovs((p) => p.map((m, idx) => (idx === pop.i ? { ...m, estado: "" } : m))); setPop(null); }} onKeyDown={tecleoEstado} className="rowbtn" style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderTop: `1px solid ${T.lineSoft}`, borderRadius: 7, padding: "8px 10px", fontSize: 12, color: T.muted, cursor: "pointer", fontFamily: "inherit" }}>Quitar estado</button>}
+        </div>
+      )}
+      {pop && pop.k === "gc" && (() => {
+        const ops = gcDisponibles(pop.i);
+        return (
+          <div data-pop style={{ position: "fixed", ...estiloPop(pop, 300, 280), width: 300, overflowY: "auto", zIndex: 400, background: T.card, border: `1px solid ${T.line}`, borderRadius: 10, boxShadow: "0 10px 30px rgba(0,0,0,.25)", padding: 4 }}>
+            {ops.length === 0 && <div style={{ padding: "8px 10px", fontSize: 12, color: T.muted }}>No hay gastos por comprobar abiertos.</div>}
+            {ops.map((g) => (
+              <button key={g.id} type="button" onClick={() => elegirGC(pop.i, g)} onKeyDown={tecleoEstado} className="rowbtn" style={{ display: "flex", justifyContent: "space-between", gap: 10, width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 7, padding: "8px 10px", fontSize: 12.5, color: T.ink, cursor: "pointer", fontFamily: "inherit" }}>
+                <span><strong>Folio {g.folio}</strong>{g.nombre ? ` · ${g.nombre}` : ""}</span><strong>{aiMoney(g.entregado)}</strong>
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+      {menuFila && (
+        <div data-fila-menu style={{ position: "fixed", ...estiloPop(menuFila, 190, 100), width: 190, zIndex: 400, background: T.card, border: `1px solid ${T.line}`, borderRadius: 10, boxShadow: "0 10px 30px rgba(0,0,0,.25)", padding: 4 }}>
+          {movs[menuFila.i] && puedeSN(movs[menuFila.i]) && <button type="button" onClick={() => { alternarSN(menuFila.i); setMenuFila(null); }} className="rowbtn" style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 7, padding: "8px 10px", fontSize: 12.5, fontWeight: 600, color: T.ink, cursor: "pointer", fontFamily: "inherit" }}>{movs[menuFila.i].folioSN ? "Quitar SN" : "Marcar SN (sin folio)"}</button>}
+          <button type="button" onClick={() => { quitar(menuFila.i); setMenuFila(null); setHoverFila(null); }} className="rowbtn" style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 7, padding: "8px 10px", fontSize: 12.5, fontWeight: 600, color: T.bad, cursor: "pointer", fontFamily: "inherit" }}><Ico name="Trash2" size={14} color={T.bad} /> Eliminar</button>
+        </div>
+      )}
+      {menuNom && (
+        <div data-nomina-menu style={{ position: "fixed", ...estiloPop(menuNom, 230, 260), width: 230, overflowY: "auto", zIndex: 400, background: T.card, border: `1px solid ${T.line}`, borderRadius: 10, boxShadow: "0 10px 30px rgba(0,0,0,.25)", padding: 4 }}>
+          {opcionesDe(movs[menuNom.i]?.detalle).length === 0 && <div style={{ padding: "8px 10px", fontSize: 12, color: T.muted }}>Aún no hay conceptos. Agrégalos en Administración › Categorías de Tesorería.</div>}
+          {opcionesDe(movs[menuNom.i]?.detalle).map((op) => (
+            <button key={op} type="button" onClick={() => elegirConceptoNomina(menuNom.i, op)} onKeyDown={(e) => tecleoMenuNom(e)} className="rowbtn" style={{ display: "block", width: "100%", textAlign: "left", background: "none", border: "none", borderRadius: 7, padding: "8px 10px", fontSize: 12.5, fontWeight: 600, color: T.ink, cursor: "pointer", fontFamily: "inherit" }}>{op}</button>
+          ))}
+        </div>
+      )}
       <div style={{ ...sx.repCard, display: "grid", gap: 14 }}>
         <div style={{ fontWeight: 600, fontSize: 14 }}>Nueva captura de tesorería</div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
-          <AISelectorNombre label="Encargado de la captura" valor={encargado} onChange={setEncargado} opciones={encargados} onAgregar={onAgregarEncargado} onEliminar={(n) => { onEliminarEncargado(n); if (encargado === n) setEncargado(""); }} placeholder="Selecciona quién captura" />
-          <TField label="Fecha de la captura"><input type="date" value={fecha} max={fechaLocalISO()} onChange={(e) => setFecha(e.target.value)} className="sel" style={sx.sel} /></TField>
+          <AISelectorNombre espacio={7} label="Encargado de la captura" valor={encargado} onChange={setEncargado} opciones={encargados} onAgregar={onAgregarEncargado} onEliminar={(n) => { onEliminarEncargado(n); if (encargado === n) setEncargado(""); }} placeholder="Selecciona quién captura" />
+          <TField espacio={7} label="Fecha de la captura"><input type="date" value={fecha} max={fechaLocalISO()} onChange={(e) => setFecha(e.target.value)} className="sel" style={sx.sel} /></TField>
           {pideSaldo && (
-            <TField label="Saldo inicial">
+            <TField espacio={7} label="Saldo inicial">
               <input value={saldo} onChange={(e) => setSaldo(limpiarMonto(e.target.value))} inputMode="decimal" placeholder="$0.00" className="sel" style={sx.sel} />
             </TField>
+          )}
+          {pideFolios && (
+            <>
+              <TField espacio={7} label="Primer folio de ingresos"><input value={folioI} onChange={(e) => setFolioI(soloDigitos(e.target.value))} inputMode="numeric" placeholder="1" className="sel" style={sx.sel} /></TField>
+              <TField espacio={7} label="Primer folio de egresos"><input value={folioE} onChange={(e) => setFolioE(soloDigitos(e.target.value))} inputMode="numeric" placeholder="1" className="sel" style={sx.sel} /></TField>
+            </>
           )}
         </div>
       </div>
@@ -6928,26 +7179,90 @@ function TesoreriaForm({ inicial, pideSaldo, saldoInicialDia, pendientes = [], c
       <div style={{ ...sx.repCard, display: "grid", gap: 10 }}>
         <div style={{ fontWeight: 600, fontSize: 14 }}>Movimientos</div>
         <div style={{ overflowX: "auto" }}>
-          <div style={{ minWidth: 1100, display: "grid", gap: 6 }}>
-            <div style={{ display: "grid", gridTemplateColumns: TES_COLS, gap: 6, fontSize: 11, fontWeight: 700, color: T.muted, padding: "0 2px" }}>
-              {TES_ORDEN.map((c) => <div key={c}>{TES_ROTULOS[c]}</div>)}<div style={{ textAlign: "right" }}>Saldo</div><div />
+          <div style={{ minWidth: 820, display: "grid", gap: 6 }}>
+            <div style={{ display: "grid", gridTemplateColumns: TES_COLS, gap: 6, fontSize: 11, fontWeight: 700, color: T.muted, padding: "0 2px", textAlign: "center" }}>
+              {TES_ORDEN.map((c) => <div key={c}>{TES_ROTULOS[c]}</div>)}<div>Saldo</div><div />
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: T.brandSoft, borderRadius: 9, padding: "7px 12px", fontSize: 12.5 }}>
-              <strong>Saldo inicial del día</strong><strong>{aiMoney(inicioDia)}</strong>
+            <div style={{ display: "grid", gridTemplateColumns: TES_COLS, gap: 6, alignItems: "center", background: T.brandSoft, borderRadius: 9, padding: "7px 0", fontSize: 12.5 }}>
+              <strong style={{ gridColumn: "1 / 9", paddingLeft: 12 }}>Saldo inicial del día</strong>
+              <strong style={{ textAlign: "center" }}>{aiMoney(inicioDia)}</strong><div />
             </div>
             {movs.map((m, i) => (
               <Fragment key={i}>
-              <div style={{ display: "grid", gridTemplateColumns: TES_COLS, gap: 6, alignItems: "center" }}>
-                {TES_ORDEN.map((c) => CATALOGO_TES.includes(c) ? (
+              <div onMouseEnter={() => setHoverFila(i)} onMouseLeave={() => setHoverFila((h) => (h === i ? null : h))} style={{ display: "grid", gridTemplateColumns: TES_COLS, gap: 6, alignItems: "center" }}>
+                {TES_ORDEN.map((c) => { const el = c === "folio" && m.gcTipo === "cierre" ? (
+                  <button
+                    key={c}
+                    type="button"
+                    data-pop
+                    data-tes={`${i}-${c}`}
+                    tabIndex={-1}
+                    onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop && pop.k === "gc" && pop.i === i ? null : { k: "gc", i, x: Math.max(8, r.left), y: r.bottom + 4, t: r.top - 4, teclado: true }); }}
+                    title="Elige el gasto por comprobar que estás cerrando"
+                    className="sel"
+                    style={{ ...celda, width: "100%", boxSizing: "border-box", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 2, padding: "7px 6px", cursor: "pointer", fontWeight: 600 }}
+                  ><span style={{ color: colorEstado(m) || T.ok }}>{foliosF[i].folio || "—"}</span><Ico name="ChevronDown" size={13} color={T.muted} /></button>
+                ) : c === "folio" ? (
+                  <div key={c} className="sel" onClick={puedeSN(m) ? () => alternarSN(i) : undefined} title={puedeSN(m) ? (m.folioSN ? "Sin número (SN). Clic para volver a numerarlo" : "Clic para marcarlo sin número (SN)") : undefined} style={{ ...celda, display: "flex", alignItems: "center", fontWeight: 600, cursor: puedeSN(m) ? "pointer" : "default" }}>
+                    {foliosF[i].folio
+                      ? <span style={{ color: m.folioSN ? T.muted : (colorEstado(m) || (foliosF[i].tipo === "egreso" ? T.bad : T.ok)) }}>{foliosF[i].folio}</span>
+                      : <span style={{ color: T.muted }}>—</span>}
+                  </div>
+                ) : c === "detalle" ? (
+                  // Categoría: si es NÓMINA aparece una flechita con los conceptos de nómina (NÓMINA / SEMANAL…).
+                  <div key={c} style={{ position: "relative", minWidth: 0 }}>
+                    <input
+                      data-tes={`${i}-${c}`}
+                      list={`tes-dl-${c}`}
+                      readOnly={bloqueada(m)}
+                      tabIndex={bloqueada(m) ? -1 : undefined}
+                      value={m[c] || ""}
+                      onChange={(e) => setMovs((p) => p.map((x, idx) => (idx === i ? { ...x, [c]: e.target.value.slice(0, 60) } : x)))}
+                      onBlur={() => validarCatalogo(i, c)}
+                      onKeyDown={(e) => alTeclear(e, i, c)}
+                      autoComplete="off"
+                      className="sel"
+                      style={{ ...celda, width: "100%", boxSizing: "border-box", paddingRight: tesTieneConceptos(m.detalle) ? 26 : 8, ...estBloq(m) }}
+                    />
+                    {tesTieneConceptos(m.detalle) && !bloqueada(m) && (
+                      <button
+                        type="button"
+                        data-nomina-menu
+                        tabIndex={-1}
+                        title="Conceptos de la categoría"
+                        aria-label="Conceptos de la categoría"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenuNom(menuNom && menuNom.i === i ? null : { i, x: Math.max(8, r.right - 230), y: r.bottom + 4, t: r.top - 4 }); }}
+                        style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", padding: 2, lineHeight: 0 }}
+                      ><Ico name="ChevronDown" size={15} color={T.brand} /></button>
+                    )}
+                  </div>
+                ) : CATALOGO_TES.includes(c) ? (
                   <input
                     key={c}
                     data-tes={`${i}-${c}`}
                     list={`tes-dl-${c}`}
-                    readOnly={m.entregaId != null}
+                    readOnly={bloqueada(m)}
                     value={m[c] || ""}
                     onChange={(e) => setMovs((p) => p.map((x, idx) => (idx === i ? { ...x, [c]: e.target.value.slice(0, 40) } : x)))}
                     onBlur={() => validarCatalogo(i, c)}
                     onKeyDown={(e) => alTeclear(e, i, c)}
+                    autoComplete="off"
+                    className="sel"
+                    tabIndex={bloqueada(m) ? -1 : undefined}
+                    style={{ ...celda, ...estBloq(m) }}
+                  />
+                ) : c === "concepto" && tesNominaPersona(m.detalle) && !bloqueada(m) ? (
+                  // Con categoría NÓMINA el concepto es la persona a quien se le aplica.
+                  <input
+                    key={c}
+                    data-tes={`${i}-${c}`}
+                    list="tes-dl-personas"
+                    value={m.concepto}
+                    onChange={(e) => poner(i, c, e.target.value)}
+                    onBlur={() => validarPersona(i)}
+                    onKeyDown={(e) => alTeclear(e, i, c)}
+                    placeholder="Elige a la persona"
                     autoComplete="off"
                     className="sel"
                     style={celda}
@@ -6956,27 +7271,52 @@ function TesoreriaForm({ inicial, pideSaldo, saldoInicialDia, pendientes = [], c
                   <input
                     key={c}
                     data-tes={`${i}-${c}`}
-                    readOnly={(c === "folio" && m.entregaId != null) || (m.gcTipo === "cierre" && (c === "ingreso" || c === "egreso"))}
-                    value={m[c]}
+                    readOnly={c === "folio" || (c === "concepto" && bloqueada(m)) || (m.gcTipo !== "cierre" && ((c === "egreso" && foliosF[i].tipo === "ingreso") || (c === "ingreso" && foliosF[i].tipo === "egreso")))}
+                    value={c === "folio" ? foliosF[i].folio : c === "ingreso" || c === "egreso" ? (foco === `${i}-${c}` ? formatoMonto(m[c]) : m[c] ? aiMoney(tesNum(m[c])) : "") : m[c]}
                     onChange={(e) => poner(i, c, e.target.value)}
+                    onFocus={() => setFoco(`${i}-${c}`)}
+                    onBlur={() => setFoco((f) => (f === `${i}-${c}` ? null : f))}
                     onKeyDown={(e) => alTeclear(e, i, c)}
                     inputMode={c === "folio" ? "numeric" : c === "ingreso" || c === "egreso" ? "decimal" : "text"}
-                    placeholder={c === "ingreso" || c === "egreso" ? "0.00" : c === "concepto" ? (m.gcTipo === "entrega" ? "Gasto por comprobar: describe el movimiento" : "Describe el movimiento") : ""}
+                    tabIndex={c === "folio" || (c === "concepto" && bloqueada(m)) ? -1 : undefined}
+                    placeholder={c === "folio" ? "—" : c === "ingreso" || c === "egreso" ? "$0.00" : c === "concepto" ? (m.gcTipo === "entrega" ? "Gasto por comprobar: describe el movimiento" : "Describe el movimiento") : ""}
                     maxLength={c === "concepto" ? 240 : undefined}
                     spellCheck={c === "concepto"}
                     lang="es"
                     className="sel"
-                    style={{ ...celda, textAlign: c === "ingreso" || c === "egreso" ? "right" : "left" }}
+                    style={{ ...celda, ...(c === "concepto" ? estBloq(m) : {}), textAlign: c === "ingreso" || c === "egreso" ? "right" : "left", ...(c === "folio" ? { color: colorEstado(m) || (foliosF[i].tipo === "egreso" ? T.bad : foliosF[i].tipo === "ingreso" ? T.ok : undefined), fontWeight: 600 } : {}), ...(m.gcTipo !== "cierre" && ((c === "ingreso" && foliosF[i].tipo === "egreso") || (c === "egreso" && foliosF[i].tipo === "ingreso")) ? { opacity: 0.4 } : {}) }}
                   />
-                ))}
-                <div style={{ textAlign: "right", fontSize: 12.5, fontWeight: 600, color: saldos[i] < 0 ? T.bad : T.ink, paddingRight: 4 }}>{aiMoney(saldos[i])}</div>
-                <button onClick={() => quitar(i)} disabled={movs.length === 1} title="Quitar este movimiento" style={{ background: "none", border: "none", cursor: movs.length === 1 ? "not-allowed" : "pointer", opacity: movs.length === 1 ? 0.3 : 1, padding: 0, lineHeight: 0 }}><Ico name="X" size={16} color={T.bad} /></button>
+                ); return c === "concepto" && m.gcTipo === "entrega" ? (
+                  // Solo en los "+ Gasto por comprobar": flechita simple al final del Concepto que abre los estados; el folio se pinta del color elegido.
+                  <div key={c} style={{ position: "relative", minWidth: 0 }}>
+                    {cloneElement(el, { style: { ...el.props.style, width: "100%", boxSizing: "border-box", paddingRight: 26 } })}
+                    <button
+                      type="button"
+                      data-pop
+                      tabIndex={-1}
+                      title="Estado del movimiento"
+                      aria-label="Estado del movimiento"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setPop(pop && pop.k === "estado" && pop.i === i ? null : { k: "estado", i, x: Math.max(8, r.right - 190), y: r.bottom + 4, t: r.top - 4 }); }}
+                      style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", background: "none", border: "none", cursor: "pointer", padding: 2, lineHeight: 0 }}
+                    ><span style={{ display: "inline-flex" }}><Ico name="ChevronDown" size={15} color={colorEstado(m) || T.muted} /></span></button>
+                  </div>
+                ) : el; })}
+                <div style={{ textAlign: "center", fontSize: 12.5, fontWeight: 600, color: saldos[i] < 0 ? T.bad : T.ink }}>{aiMoney(saldos[i])}</div>
+                <button
+                  data-fila-menu
+                  onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenuFila(menuFila && menuFila.i === i ? null : { i, x: Math.max(8, r.right - 150), y: r.bottom + 4, t: r.top - 4 }); }}
+                  title="Opciones del movimiento"
+                  aria-label="Opciones del movimiento"
+                  style={{ background: "none", border: "none", cursor: "pointer", padding: 2, lineHeight: 0, borderRadius: 6, opacity: hoverFila === i || (menuFila && menuFila.i === i) ? 1 : 0, transition: "opacity .12s" }}
+                ><Ico name="MoreHorizontal" size={18} color={T.inkSoft} /></button>
               </div>
               {m.entregaId != null && (() => {
                 const dif = diferenciaEntrega(m);
+                if (!dif) return null;
                 return (
-                  <div style={{ fontSize: 11.5, color: dif ? T.bad : T.muted, margin: "-2px 0 4px 84px" }}>
-                    Entrega {etiquetaEntrega(m.entregaFolio)} de Cortes: {aiMoney(m.montoEntrega)} entregados{dif ? ` · diferencia ${dif > 0 ? "+" : "−"}${aiMoney(Math.abs(dif))} (${dif > 0 ? "sobran" : "faltan"})` : " · el monto coincide"}
+                  <div style={{ fontSize: 11.5, color: T.bad, margin: "-2px 0 4px 84px" }}>
+                    Entrega {etiquetaEntrega(m.entregaFolio)} de Cortes: {aiMoney(m.montoEntrega)} entregados · diferencia {dif > 0 ? "+" : "−"}{aiMoney(Math.abs(dif))} ({dif > 0 ? "sobran" : "faltan"})
                   </div>
                 );
               })()}
@@ -6996,9 +7336,11 @@ function TesoreriaForm({ inicial, pideSaldo, saldoInicialDia, pendientes = [], c
         )}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button onClick={agregar} className="actbtn" style={{ ...sx.actbtn, fontSize: 11.5, padding: "6px 12px", background: "#fff", color: T.brand, border: `1px solid ${T.brand}` }}>+ Agregar movimiento</button>
+            <button onClick={() => agregar("ingreso")} className="actbtn" style={{ ...sx.actbtn, fontSize: 11.5, padding: "6px 12px", background: "#fff", color: T.ok, border: `1px solid ${T.ok}` }}>+ Ingreso</button>
+            <button onClick={() => agregar("egreso")} className="actbtn" style={{ ...sx.actbtn, fontSize: 11.5, padding: "6px 12px", background: "#fff", color: T.bad, border: `1px solid ${T.bad}` }}>+ Egreso</button>
             {porElegir.length > 0 && <button onClick={() => setVerEntregas((v) => !v)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11.5, padding: "6px 12px", background: T.brand }}>Recibir entrega ({porElegir.length})</button>}
             <button onClick={agregarGC} className="actbtn" style={{ ...sx.actbtn, fontSize: 11.5, padding: "6px 12px", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>+ Gasto por comprobar</button>
+            <button onClick={agregarCierre} className="actbtn" style={{ ...sx.actbtn, fontSize: 11.5, padding: "6px 12px", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>+ Gasto comprobado</button>
           </div>
           <div style={{ fontSize: 12.5, color: T.inkSoft, display: "flex", gap: 16, flexWrap: "wrap" }}>
             <span>Ingresos <strong style={{ color: T.ok }}>{aiMoney(tot.ingresos)}</strong></span>
@@ -7008,14 +7350,17 @@ function TesoreriaForm({ inicial, pideSaldo, saldoInicialDia, pendientes = [], c
       </div>
 
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-        <button onClick={onCancelar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
-        <button onClick={siguiente} disabled={!ok} title={ok ? "" : "Completa encargado, fecha y los datos obligatorios de cada movimiento"} className="actbtn" style={{ ...sx.actbtn, background: ok ? T.ink : T.line, color: ok ? "#fff" : T.muted, cursor: ok ? "pointer" : "not-allowed" }}>Siguiente</button>
+        <button onClick={guardarYSalir} disabled={!movs.length} title={movs.length ? "Deja este día en proceso para continuarlo después" : "Agrega al menos un movimiento"} className="actbtn" style={{ ...sx.actbtn, background: movs.length ? T.brand : T.line, color: movs.length ? "#fff" : T.muted, cursor: movs.length ? "pointer" : "not-allowed" }}>Guardar</button>
+        <button onClick={cancelar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+        <button onClick={siguiente} disabled={!ok} title={ok ? "" : motivoPendiente || "Completa encargado, fecha y los datos obligatorios de cada movimiento"} className="actbtn" style={{ ...sx.actbtn, background: ok ? T.ink : T.line, color: ok ? "#fff" : T.muted, cursor: ok ? "pointer" : "not-allowed" }}>Siguiente</button>
       </div>
     </div>
   );
 }
 
-function TesoreriaRevision({ datos, saldoPrevio, soloLectura, onAtras, onFinalizar, onCerrar }) {
+function TesoreriaRevision({ datos, saldoPrevio, soloLectura, estados = [], onAtras, onFinalizar, onCerrar }) {
+  const oscuro = useModoOscuro();
+  const colorDe = (m) => { const c = (estados.find((e) => e.nombre === m.estado) || {}).color; return c ? colorVisible(c, oscuro) : undefined; };
   const tot = totalesDe(datos.movimientos);
   const saldos = saldoPrevio != null ? saldosCorridos(saldoPrevio, datos.movimientos) : null;
   const saldoFinal = saldos && saldos.length ? saldos[saldos.length - 1] : saldoPrevio;
@@ -7055,7 +7400,7 @@ function TesoreriaRevision({ datos, saldoPrevio, soloLectura, onAtras, onFinaliz
             )}
             {datos.movimientos.map((m, i) => (
               <tr key={i}>
-                <td style={td}>{m.folio}</td><td style={td}>{m.categoria}</td><td style={td}>{m.subcategoria}</td><td style={td}>{m.detalle}</td><td style={td}>{m.nombre}</td>
+                <td title={m.estado || undefined} style={{ ...td, fontWeight: 600 }}><span style={{ color: colorDe(m) }}>{m.folio}</span></td><td style={td}>{m.categoria}</td><td style={td}>{m.subcategoria}</td><td style={td}>{m.detalle}</td><td style={td}>{m.nombre}</td>
                 <td style={{ ...td, minWidth: 220 }}>
                   {m.concepto}
                   {diferenciaEntrega(m) ? <div style={{ fontSize: 11.5, color: T.bad, fontWeight: 600 }}>Entregado {aiMoney(m.montoEntrega)} · diferencia {diferenciaEntrega(m) > 0 ? "+" : "−"}{aiMoney(Math.abs(diferenciaEntrega(m)))}</div> : null}
@@ -7092,6 +7437,7 @@ function TesoreriaRevision({ datos, saldoPrevio, soloLectura, onAtras, onFinaliz
 function ArqueoTabla({ cantidades, soloLectura, onChange }) {
   return <AITablaDenominaciones cantidades={cantidades} onChange={onChange} denoms={AI_DENOM_CONTEO} agrupado conMonedas soloLectura={soloLectura} />;
 }
+registrarArqueo({ ArqueoTabla, ArqueoResumen, aiTotalConteo, aiTablaVacia, aiCent });
 function ArqueoResumen({ saldoSistema, contado }) {
   const dif = (aiCent(contado) - aiCent(saldoSistema)) / 100;
   const col = dif === 0 ? T.ok : T.bad;
@@ -7156,18 +7502,63 @@ function ArqueoVer({ a, onCerrar }) {
 }
 
 /* Gastos por comprobar: efectivo entregado (GC-n) que se cierra al devolver lo que sobró y recibir los comprobantes físicos. */
-function GastosPanel({ gastos, hoyISO, onCerrarGasto }) {
-  const [cerrando, setCerrando] = useState(null); // id del gasto que se está cerrando
-  const [dev, setDev] = useState("");
+function GastosPanel({ gastos: gastosCrudos, hoyISO, onCerrarGasto, estados = [] }) {
+  // Un gasto ya comprobado (cerrado) pasa solo al estado "Comprobado y liquidado", aunque se haya capturado con otro.
+  const estadoLiquidado = (estados.find((e) => tesNorm(e.nombre) === "comprobado y liquidado") || {}).nombre;
+  const gastos = gastosCrudos.map((g) => (g.cerrado && estadoLiquidado ? { ...g, estado: estadoLiquidado } : g));
+  const [vista, setVista] = useState("dia"); // dia | estado
+  const [cerrando, setCerrando] = useState(null); // id del gasto que se está comprobando
   const [papeles, setPapeles] = useState(false);
-  const abiertos = gastos.filter((g) => !g.cerrado).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)) || (a.folio - b.folio));
-  const cerrados = gastos.filter((g) => g.cerrado).sort((a, b) => String(b.fechaCierre).localeCompare(String(a.fechaCierre)) || (b.folio - a.folio));
+  const oscuro = useModoOscuro();
+  const colorDe = (nombre) => { const c = (estados.find((e) => e.nombre === nombre) || {}).color; return c ? colorVisible(c, oscuro) : T.muted; };
+  const etiquetaEstado = (n) => n || "Sin estado";
+  const chipEstado = (n) => <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, color: T.ink, background: T.paper, borderRadius: 99, padding: "2px 9px" }}><span style={{ width: 8, height: 8, borderRadius: 99, background: colorDe(n) }} />{etiquetaEstado(n)}</span>;
+  // Liquidado = ya comprobado (cerrado) o marcado "Comprobado y liquidado": sale de "Por día" y de lo pendiente; sigue en "Por estado".
+  const liquidado = (g) => g.cerrado || tesNorm(g.estado) === "comprobado y liquidado";
+  const abiertos = gastos.filter((g) => !liquidado(g));
   const pendienteTotal = abiertos.reduce((s, g) => s + g.entregado, 0);
-  const abrir = (g) => { setCerrando(g.id); setDev(""); setPapeles(false); };
+  const porDia = Object.entries(abiertos.reduce((o, g) => { (o[g.fecha || "—"] = o[g.fecha || "—"] || []).push(g); return o; }, {})).sort((a, b) => String(b[0]).localeCompare(String(a[0])));
+  const nombresEstado = [...estados.map((e) => e.nombre), ...(gastos.some((g) => !g.estado) ? [""] : []), ...[...new Set(gastos.map((g) => g.estado).filter((n) => n && !estados.some((e) => e.nombre === n)))]];
+  const resumen = (lista) => nombresEstado.map((n) => ({ n, c: lista.filter((g) => (g.estado || "") === n).length })).filter((x) => x.c > 0);
+  const abrir = (g) => { setCerrando(g.id); setPapeles(false); };
   const confirmar = (g) => {
-    const d = tesNum(dev);
-    if (d > g.entregado) { window.alert("Lo devuelto no puede ser mayor a lo entregado."); return; }
-    onCerrarGasto(g, d);
+    if (!window.confirm(`¿Marcar el folio ${g.folio} como comprobado por ${aiMoney(g.entregado)}? Se cierra sin mover el saldo.`)) return;
+    onCerrarGasto(g);
+    setCerrando(null);
+  };
+  // Un gasto por comprobar: en "Por día" también se comprueba desde aquí.
+  const filaGC = (g, conAccion) => {
+    const dias = diasDesde(g.fecha, hoyISO);
+    return (
+      <div key={g.id} style={{ borderTop: `1px solid ${T.lineSoft}`, padding: "7px 0", display: "grid", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12.5 }}>
+          <span>
+            <strong>Folio {g.folio}</strong>{g.nombre ? ` · ${g.nombre}` : ""}{g.concepto ? ` · ${g.concepto}` : ""}
+            {conAccion && !g.cerrado && dias >= 3 && <span style={{ color: T.bad, fontWeight: 600 }}> · hace {dias} días</span>}
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+            {!conAccion && <span style={{ color: T.muted, fontSize: 11.5 }}>{g.fecha}</span>}
+            {chipEstado(g.estado)}
+            {g.cerrado && <span style={{ fontSize: 11, fontWeight: 700, color: T.ok, background: T.okSoft, borderRadius: 99, padding: "2px 9px" }}>Comprobado{g.fechaCierre ? ` el ${g.fechaCierre}` : ""}</span>}
+            <strong>{aiMoney(g.entregado)}</strong>
+            {conAccion && !g.cerrado && cerrando !== g.id && <button onClick={() => abrir(g)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: T.brand }}>Comprobar</button>}
+          </span>
+        </div>
+        {conAccion && cerrando === g.id && (
+          <div style={{ background: T.paper, borderRadius: 10, padding: 12, display: "grid", gap: 10 }}>
+            <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, cursor: "pointer" }}>
+              <input type="checkbox" checked={papeles} onChange={(e) => setPapeles(e.target.checked)} />
+              Recibí los comprobantes físicos por {aiMoney(g.entregado)}, exactamente lo entregado
+            </label>
+            <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+              <button onClick={() => setCerrando(null)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+              <button onClick={() => confirmar(g)} disabled={!papeles} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: papeles ? T.ink : T.line, color: papeles ? "#fff" : T.muted }}>Marcar como comprobado</button>
+            </div>
+            <div style={{ fontSize: 11.5, color: T.muted }}>No mueve el saldo. Si hubo sobrante o faltante, no se cierra aquí: regístralo como ingreso o egreso en su día.</div>
+          </div>
+        )}
+      </div>
+    );
   };
   return (
     <div style={{ display: "grid", gap: 14 }}>
@@ -7176,67 +7567,48 @@ function GastosPanel({ gastos, hoyISO, onCerrarGasto }) {
           <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.05em" }}>Pendiente por comprobar</div>
           <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 34, fontWeight: 700, color: pendienteTotal ? T.warn : T.brand, marginTop: 2 }}>{aiMoney(pendienteTotal)}</div>
         </div>
-        <div style={{ fontSize: 12, color: T.muted, maxWidth: 380 }}>Se crean en una captura con "+ Gasto por comprobar". Se cierran aquí cuando regresan el sobrante (si hubo) y entregan los comprobantes.</div>
+        <div style={{ fontSize: 12, color: T.muted, maxWidth: 380 }}>Se crean en una captura con "+ Gasto por comprobar". Aquí se cierran solo cuando comprueban exactamente lo entregado. Si devuelven dinero o piden más, se captura como ingreso o egreso real en el día que ocurra, con "+ Gasto comprobado".</div>
       </div>
-      <div style={{ ...sx.repCard, display: "grid", gap: 10 }}>
-        <div style={{ fontWeight: 700, fontSize: 14 }}>Abiertos {abiertos.length > 0 && <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, color: T.warn, background: T.warnSoft, marginLeft: 6 }}>{abiertos.length}</span>}</div>
-        {abiertos.length === 0 && <div style={{ fontSize: 12, color: T.muted }}>No hay gastos por comprobar abiertos.</div>}
-        {abiertos.map((g) => {
-          const dias = diasDesde(g.fecha, hoyISO);
-          const d = tesNum(dev);
-          const comprobado = Math.round((g.entregado - d) * 100) / 100;
-          return (
-            <div key={g.id} style={{ borderTop: `1px solid ${T.lineSoft}`, paddingTop: 8, display: "grid", gap: 8 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                <div>
-                  <div style={{ fontSize: 13 }}><strong>Folio {g.folio}</strong> · {g.fecha}{g.nombre ? ` · ${g.nombre}` : ""}</div>
-                  <div style={{ fontSize: 11.5, color: dias >= 3 ? T.bad : T.muted, fontWeight: dias >= 3 ? 600 : 400 }}>{g.concepto || ""}{g.concepto ? " · " : ""}{dias <= 0 ? "entregado hoy" : `hace ${dias} día${dias === 1 ? "" : "s"}`}</div>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                  <strong>{aiMoney(g.entregado)}</strong>
-                  {cerrando !== g.id && <button onClick={() => abrir(g)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: T.brand }}>Cerrar</button>}
-                </div>
-              </div>
-              {cerrando === g.id && (
-                <div style={{ background: T.paper, borderRadius: 10, padding: 12, display: "grid", gap: 10 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 12, alignItems: "end" }}>
-                    <TField label="Efectivo devuelto ($)"><input value={dev} onChange={(e) => setDev(limpiarMonto(e.target.value))} inputMode="decimal" placeholder="0.00" className="sel" style={sx.sel} /></TField>
-                    <div><div style={{ color: T.muted, fontSize: 11 }}>Gastado (con comprobantes)</div><strong style={{ fontSize: 15 }}>{aiMoney(Math.max(comprobado, 0))}</strong></div>
-                  </div>
-                  {comprobado > 0 && (
-                    <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 12.5, cursor: "pointer" }}>
-                      <input type="checkbox" checked={papeles} onChange={(e) => setPapeles(e.target.checked)} />
-                      Recibí los comprobantes físicos por {aiMoney(comprobado)}
-                    </label>
-                  )}
-                  <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-                    <button onClick={() => setCerrando(null)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
-                    <button onClick={() => confirmar(g)} disabled={d > g.entregado || (comprobado > 0 && !papeles)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: (d > g.entregado || (comprobado > 0 && !papeles)) ? T.line : T.ink, color: (d > g.entregado || (comprobado > 0 && !papeles)) ? T.muted : "#fff" }}>Continuar a la captura</button>
-                  </div>
-                  <div style={{ fontSize: 11.5, color: T.muted }}>Se abre una captura con el renglón de cierre ya llenado; al finalizarla queda cerrado.</div>
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <div style={{ display: "inline-flex", background: "#fff", border: `1px solid ${T.line}`, borderRadius: 9, padding: 3, gap: 2, justifySelf: "start" }}>
+        {[["dia", "Por día"], ["estado", "Por estado"]].map(([k, l]) => (
+          <button key={k} onClick={() => setVista(k)} style={{ padding: "6px 13px", borderRadius: 6, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: vista === k ? T.ink : "transparent", color: vista === k ? "#fff" : T.muted }}>{l}</button>
+        ))}
       </div>
-      {cerrados.length > 0 && (
-        <div style={{ ...sx.repCard, display: "grid", gap: 8 }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>Cerrados</div>
-          {cerrados.map((g) => (
-            <div key={g.id} style={{ borderTop: `1px solid ${T.lineSoft}`, paddingTop: 8, fontSize: 12.5, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <span><strong>Folio {g.folio}</strong> · {g.fecha}{g.nombre ? ` · ${g.nombre}` : ""} · cerrado el {g.fechaCierre}</span>
-              <span style={{ color: T.muted }}>entregado {aiMoney(g.entregado)} · devuelto {aiMoney(g.devuelto)} · comprobado {aiMoney(g.comprobado)}</span>
+      {(vista === "estado" ? gastos : abiertos).length === 0 && <div style={sx.empty}>{gastos.length === 0 ? "Aún no hay gastos por comprobar." : "No hay gastos pendientes por comprobar."}</div>}
+      {vista === "dia" && porDia.map(([fecha, lista]) => (
+        <div key={fecha} style={{ ...sx.repCard, display: "grid", gap: 2 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 4 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <strong style={{ fontSize: 14 }}>{fecha}</strong>
+              {resumen(lista).map((x) => <span key={x.n} style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, color: T.inkSoft }}><span style={{ width: 8, height: 8, borderRadius: 99, background: colorDe(x.n) }} />{x.c} {etiquetaEstado(x.n).toLowerCase()}</span>)}
             </div>
-          ))}
+            <strong>{aiMoney(lista.reduce((s, g) => s + g.entregado, 0))}</strong>
+          </div>
+          {[...lista].sort((a, b) => (a.folio - b.folio)).map((g) => filaGC(g, true))}
         </div>
-      )}
+      ))}
+      {vista === "estado" && nombresEstado.map((n) => {
+        const lista = gastos.filter((g) => (g.estado || "") === n).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || (b.folio - a.folio));
+        if (!lista.length) return null;
+        return (
+          <details key={n || "sin"} open style={{ ...sx.repCard }}>
+            <summary style={{ cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, listStyle: "none" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 14 }}><span style={{ width: 10, height: 10, borderRadius: 99, background: colorDe(n) }} />{etiquetaEstado(n)} <span style={{ fontSize: 11, fontWeight: 700, padding: "2px 8px", borderRadius: 99, background: T.paper, color: T.inkSoft }}>{lista.length}</span></span>
+              <strong>{aiMoney(lista.reduce((s, g) => s + g.entregado, 0))}</strong>
+            </summary>
+            <div style={{ marginTop: 6 }}>{lista.map((g) => filaGC(g, false))}</div>
+          </details>
+        );
+      })}
     </div>
   );
 }
 
 function Tesoreria({ onCerrarSesion }) {
-  const [capturas, setCapturas, capturasListas] = usePersistedCollection("tesoreria_capturas");
+  const [capturasTodas, setCapturas, capturasListas] = usePersistedCollection("tesoreria_capturas");
+  // Las capturas "en proceso" (borradores) no cuentan para saldo, folios ni gastos hasta que se finalizan.
+  const capturas = useMemo(() => capturasTodas.filter((c) => c.estado !== "proceso"), [capturasTodas]);
+  const enProceso = useMemo(() => capturasTodas.filter((c) => c.estado === "proceso"), [capturasTodas]);
   const [arqueos, setArqueos, arqueosListos] = usePersistedCollection("tesoreria_arqueos");
   const [arqueoId, setArqueoId] = useState(null);
   const [saldoDocs, setSaldoDocs, saldoListo] = usePersistedCollection("tesoreria_saldo");
@@ -7247,26 +7619,38 @@ function Tesoreria({ onCerrarSesion }) {
   const [catDet] = usePersistedList("detalles_tesoreria", []);
   const [catNom] = usePersistedList("nombres_tesoreria", []);
   const catalogo = { categoria: catCat, subcategoria: catSub, detalle: catDet, nombre: catNom };
+  // Conceptos que se despliegan al elegir la categoría NÓMINA, y personas a quienes se les puede aplicar.
+  const [conceptosNomina] = usePersistedList("conceptos_nomina_tesoreria", []);
+  const [conceptosServicio] = usePersistedList("conceptos_servicio_tesoreria", ["AGUA", "LUZ", "INTERNET", "TELÉFONO"]);
+  const [estadosTes] = usePersistedList("estados_tesoreria", []); // [{ nombre, color }]
+  const [personasNomina, setPersonasNomina] = useState([]);
+  useEffect(() => {
+    apiFetch("/api/lists/empleados_asistencia").then((r) => r.json())
+      .then((d) => setPersonasNomina(Array.isArray(d) ? [...new Set(d.filter((e) => e && e.nombre && !e.fechaBaja).map((e) => String(e.nombre).trim().toUpperCase()))].sort((a, b) => a.localeCompare(b, "es")) : []))
+      .catch(() => setPersonasNomina([]));
+  }, []);
   const [paso, setPaso] = useState("inicio"); // inicio | lista | entregas | captura | revision | ver
   const [borrador, setBorrador] = useState(null);
   const [verId, setVerId] = useState(null);
   const [mesF, setMesF] = useState("todos");
+  const [vistaLista, setVistaLista] = useState("capturas"); // capturas | borradores
   const [anioF, setAnioF] = useState("todos");
   const listos = capturasListas && saldoListo && salidasListas && arqueosListos;
   const saldoDoc = saldoDocs.find((s) => s.id === SALDO_ID) || null;
   // Entregas por recibir: todas las finalizadas en Cortes que ningún renglón de Tesorería tenga todavía ligadas.
   const hoyISO = fechaLocalISO();
   const pendientes = useMemo(() => {
-    const recibidas = new Set(capturas.flatMap((c) => (c.movimientos || []).filter((m) => m.entregaId != null).map((m) => String(m.entregaId))));
+    const recibidas = new Set(capturasTodas.flatMap((c) => (c.movimientos || []).filter((m) => m.entregaId != null).map((m) => String(m.entregaId)))); // incluye las que están en un borrador
     return salidas.filter((s) => s.estado === "finalizado" && Number(s.monto) > 0 && !recibidas.has(String(s.id)))
       .sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)) || (Number(b.folio) || 0) - (Number(a.folio) || 0)); // de la más reciente a la más vieja
-  }, [capturas, salidas]);
+  }, [capturasTodas, salidas]);
   const gastosGC = useMemo(() => gastosPorComprobar(capturas), [capturas]);
   const gcAbiertos = gastosGC.filter((g) => !g.cerrado).length;
   const atrasadas = pendientes.filter((s) => diasDesde(s.fecha, hoyISO) >= 1).length;
-  const saldoNow = saldoDoc ? saldoActual(saldoDoc.monto, capturas) : null;
-  const todos = useMemo(() => capturas.reduce((o, c) => { const t = totalesDe(c.movimientos || []); return { i: o.i + t.ingresos, e: o.e + t.egresos }; }, { i: 0, e: 0 }), [capturas]);
-  const filtradas = aiFiltrarMesAnio(capturas, mesF, anioF);
+  const saldoNow = saldoDoc ? saldoActual(saldoDoc.monto, capturas, saldoDoc.fechaSaldo) : null;
+  const todos = useMemo(() => capturas.filter((c) => !saldoDoc?.fechaSaldo || String(c.fecha || "") >= saldoDoc.fechaSaldo).reduce((o, c) => { const t = totalesDe(c.movimientos || []); return { i: o.i + t.ingresos, e: o.e + t.egresos }; }, { i: 0, e: 0 }), [capturas]);
+  const capturasLista = useMemo(() => capturas.filter((c) => !c.cierreDirecto), [capturas]);
+  const filtradas = aiFiltrarMesAnio(capturasLista, mesF, anioF);
   const columnasLista = [
     { titulo: "Fecha", valor: (c) => c.fecha }, { titulo: "Encargado", valor: (c) => c.encargado }, { titulo: "Movimientos", valor: (c) => (c.movimientos || []).length },
     { titulo: "Ingresos", valor: (c) => aiMoney(totalesDe(c.movimientos || []).ingresos) }, { titulo: "Egresos", valor: (c) => aiMoney(totalesDe(c.movimientos || []).egresos) },
@@ -7277,11 +7661,37 @@ function Tesoreria({ onCerrarSesion }) {
   const finalizar = () => {
     const ahora = new Date().toISOString();
     const quien = getUsername();
-    if (!saldoDoc) setSaldoDocs((p) => [...p, { id: SALDO_ID, monto: borrador.saldoInicial || 0, creadoEn: ahora, creadoPor: quien }]);
-    setCapturas((p) => [...p, { id: `tes-${Date.now()}`, fecha: borrador.fecha, encargado: borrador.encargado, movimientos: borrador.movimientos, creadoEn: ahora, creadoPor: quien }]);
+    const fi = borrador.folioIngreso, fe = borrador.folioEgreso;
+    if (!saldoDoc) setSaldoDocs((p) => [...p, { id: SALDO_ID, monto: borrador.saldoInicial || 0, folioIngreso: fi, folioEgreso: fe, creadoEn: ahora, creadoPor: quien }]);
+    else if (saldoDoc.folioIngreso == null && fi != null) setSaldoDocs((p) => p.map((s) => (s.id === SALDO_ID ? { ...s, folioIngreso: fi, folioEgreso: fe } : s)));
+    // Si venía de un borrador se reemplaza ese mismo documento (ya como finalizado); si no, se crea uno nuevo.
+    const doc = { id: borrador.draftId || `tes-${Date.now()}`, fecha: borrador.fecha, encargado: borrador.encargado, movimientos: borrador.movimientos, creadoEn: ahora, creadoPor: quien };
+    setCapturas((p) => (p.some((x) => x.id === doc.id) ? p.map((x) => (x.id === doc.id ? doc : x)) : [...p, doc]));
     setBorrador(null);
     setPaso("lista");
   };
+  // Guardar la captura a medias: queda "en proceso" y se continúa después desde la lista de capturas.
+  const guardarBorrador = (doc) => {
+    setCapturas((p) => (p.some((x) => x.id === doc.id) ? p.map((x) => (x.id === doc.id ? doc : x)) : [...p, doc]));
+    setBorrador(null);
+    setPaso("lista");
+  };
+  // Gasto comprobado exacto: se cierra sin mover dinero (renglón de cierre en $0); no aparece en la lista de capturas.
+  const cerrarGastoExacto = (g) => {
+    const m = movimientoCierreGC(g, 0);
+    const doc = { id: `tes-gc-${Date.now()}`, fecha: fechaLocalISO(), encargado: getUsername(), cierreDirecto: true, creadoEn: new Date().toISOString(), creadoPor: getUsername(),
+      movimientos: [{ folio: String(g.folio), categoria: "", subcategoria: "", detalle: "", nombre: g.nombre || "", concepto: m.concepto, ingreso: 0, egreso: 0, ...camposLigados(m) }] };
+    setCapturas((p) => [...p, doc]);
+  };
+  const continuarBorrador = (c) => { setBorrador({ ...c, draftId: c.id }); setPaso("captura"); };
+  const descartarBorrador = (c) => { if (window.confirm(`¿Descartar la captura en proceso del ${c.fecha || "día"}? No se puede deshacer.`)) setCapturas((p) => p.filter((x) => x.id !== c.id)); };
+  // Si se sale de Tesorería sin guardar mientras está en la revisión, también se deja como borrador.
+  const refSalida = useRef({});
+  refSalida.current = { paso, borrador, capturasTodas };
+  useEffect(() => () => {
+    const { paso: p, borrador: b } = refSalida.current;
+    if (p === "revision" && b && (b.movimientos || []).length) guardarBorradorDirecto(documentoBorrador(b, b.draftId || `tes-b-${Date.now()}`, b.borradorCreadoEn));
+  }, []);
   const capturaVista = paso === "ver" ? capturas.find((c) => c.id === verId) : null;
   const saldoPrevio = saldoDoc ? saldoNow : borrador?.saldoInicial ?? null;
   const subtitulo = { inicio: "Panel principal", lista: "Capturas", entregas: "Entregas por recibir", captura: "Nueva captura", revision: "Revisión", ver: "Detalle", arqueos: "Arqueo de caja", arqueo: "Nuevo arqueo", arqueoVer: "Detalle del arqueo", gastos: "Gastos por comprobar" }[paso];
@@ -7309,10 +7719,10 @@ function Tesoreria({ onCerrarSesion }) {
         </div>
         {!listos ? <div style={sx.empty}>Cargando datos…</div> : (
           <>
-            {paso === "captura" && <TesoreriaForm inicial={borrador} pideSaldo={!saldoDoc} saldoInicialDia={saldoNow} pendientes={pendientes} catalogo={catalogo} todasCapturas={capturas} encargados={encargados} onAgregarEncargado={agregarEncargado} onEliminarEncargado={eliminarEncargado} onSiguiente={(d) => { setBorrador(d); setPaso("revision"); }} onCancelar={() => { setBorrador(null); setPaso("inicio"); }} />}
-            {paso === "revision" && borrador && <TesoreriaRevision datos={borrador} saldoPrevio={saldoPrevio} onAtras={() => setPaso("captura")} onFinalizar={finalizar} />}
-            {paso === "ver" && capturaVista && <TesoreriaRevision datos={capturaVista} saldoPrevio={saldoDoc ? saldoAntesDe(saldoDoc.monto, capturas, capturaVista.id) : null} soloLectura onCerrar={() => { setVerId(null); setPaso("lista"); }} />}
-            {paso === "gastos" && <GastosPanel gastos={gastosGC} hoyISO={hoyISO} onCerrarGasto={(g, d) => { setBorrador({ movimientos: [movimientoCierreGC(g, d)] }); setPaso("captura"); }} />}
+            {paso === "captura" && <TesoreriaForm inicial={borrador} pideSaldo={!saldoDoc} pideFolios={!saldoDoc || saldoDoc.folioIngreso == null} folioBase={saldoDoc ? { i: saldoDoc.folioIngreso, e: saldoDoc.folioEgreso, desde: saldoDoc.foliosDesde } : null} saldoInicialDia={saldoNow} pendientes={pendientes} catalogo={catalogo} conceptosNomina={conceptosNomina} conceptosServicio={conceptosServicio} personas={personasNomina} estados={estadosTes} todasCapturas={capturas} encargados={encargados} onAgregarEncargado={agregarEncargado} onEliminarEncargado={eliminarEncargado} onSiguiente={(d) => { setBorrador(d); setPaso("revision"); }} onGuardarBorrador={guardarBorrador} onCancelar={() => { setBorrador(null); setPaso(enProceso.length ? "lista" : "inicio"); }} />}
+            {paso === "revision" && borrador && <TesoreriaRevision datos={borrador} saldoPrevio={saldoPrevio} estados={estadosTes} onAtras={() => setPaso("captura")} onFinalizar={finalizar} />}
+            {paso === "ver" && capturaVista && <TesoreriaRevision datos={capturaVista} estados={estadosTes} saldoPrevio={saldoDoc ? saldoAntesDe(saldoDoc.monto, capturas, capturaVista.id, saldoDoc.fechaSaldo) : null} soloLectura onCerrar={() => { setVerId(null); setPaso("lista"); }} />}
+            {paso === "gastos" && <GastosPanel gastos={gastosGC} estados={estadosTes} hoyISO={hoyISO} onCerrarGasto={cerrarGastoExacto} />}
             {paso === "arqueo" && <ArqueoForm saldoSistema={saldoNow} encargados={encargados} onGuardar={guardarArqueo} onCancelar={() => setPaso("arqueos")} />}
             {paso === "arqueoVer" && arqueoVista && <ArqueoVer a={arqueoVista} onCerrar={() => { setArqueoId(null); setPaso("arqueos"); }} />}
             {paso === "arqueos" && (
@@ -7410,10 +7820,42 @@ function Tesoreria({ onCerrarSesion }) {
                     })}
                   </div>
                 )}
-                {paso === "lista" && capturas.length === 0 && <div style={sx.empty}>Aún no hay capturas de tesorería.</div>}
-                {paso === "lista" && capturas.length > 0 && (
+                {paso === "lista" && (
+                  <div style={{ display: "inline-flex", background: "#fff", border: `1px solid ${T.line}`, borderRadius: 9, padding: 3, gap: 2, marginBottom: 14 }}>
+                    {[["capturas", "Capturas"], ["borradores", `Borradores${enProceso.length ? ` (${enProceso.length})` : ""}`]].map(([k, l]) => (
+                      <button key={k} onClick={() => setVistaLista(k)} style={{ padding: "6px 13px", borderRadius: 6, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: vistaLista === k ? T.ink : "transparent", color: vistaLista === k ? "#fff" : T.muted }}>{l}</button>
+                    ))}
+                  </div>
+                )}
+                {paso === "lista" && vistaLista === "borradores" && enProceso.length === 0 && <div style={sx.empty}>No hay borradores — se guardan aquí solos en cuanto capturas algo sin finalizar.</div>}
+                {paso === "lista" && vistaLista === "borradores" && enProceso.length > 0 && (
+                  <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+                    {[...enProceso].sort((a, b) => String(b.actualizadoEn || "").localeCompare(String(a.actualizadoEn || ""))).map((c) => {
+                      const t = totalesDe(c.movimientos || []);
+                      return (
+                        <div key={c.id} style={{ ...sx.repCard, border: `1px solid ${T.warn}` }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                            <div>
+                              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <strong>{c.fecha}</strong>
+                                <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, color: T.warn, background: T.warnSoft }}>En proceso</span>
+                              </div>
+                              <div style={{ fontSize: 12, color: T.muted, marginTop: 3 }}>{(c.movimientos || []).length} movimiento{(c.movimientos || []).length === 1 ? "" : "s"} · ingresos {aiMoney(t.ingresos)} · egresos {aiMoney(t.egresos)}{c.encargado ? ` · capturó ${c.encargado}` : ""}</div>
+                            </div>
+                            <div style={{ display: "flex", gap: 8 }}>
+                              <button onClick={() => descartarBorrador(c)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 10px", background: "#fff", color: T.bad, border: `1px solid ${T.line}` }}>Descartar</button>
+                              <button onClick={() => continuarBorrador(c)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 12px", background: T.brand }}>Continuar</button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {paso === "lista" && vistaLista === "capturas" && capturasLista.length === 0 && <div style={sx.empty}>Aún no hay capturas de tesorería.</div>}
+                {paso === "lista" && vistaLista === "capturas" && capturasLista.length > 0 && (
                   <>
-                    <AIListToolbar items={capturas} mes={mesF} setMes={setMesF} anio={anioF} setAnio={setAnioF} titulo="Tesorería" columnas={columnasLista} filasExport={filtradas} />
+                    <AIListToolbar items={capturasLista} mes={mesF} setMes={setMesF} anio={anioF} setAnio={setAnioF} titulo="Tesorería" columnas={columnasLista} filasExport={filtradas} />
                     {filtradas.length === 0 ? <div style={sx.empty}>No hay capturas en ese periodo.</div> : (
                       <div style={{ display: "grid", gap: 8 }}>
                         {[...filtradas].sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.id).localeCompare(String(a.id))).map((c) => {
@@ -7513,7 +7955,7 @@ function NominasForm({ inicial, empleados, ocupadas, onSiguiente, onGuardar, onC
 
       <div style={{ ...sx.repCard, display: "grid", gap: 10 }}>
         <div style={{ fontWeight: 600, fontSize: 14 }}>Horas trabajadas por día</div>
-        {filas.length === 0 ? <div style={sx.empty}>Todavía no hay personal dado de alta. Se da de alta en Cuenta › Configuración de cuenta › Alta de personal.</div> : (
+        {filas.length === 0 ? <div style={sx.empty}>Todavía no hay personal dado de alta. Se da de alta en Cuenta › Administración › Alta de personal.</div> : (
           <div style={{ overflowX: "auto" }}>
             <div style={{ minWidth: 860, display: "grid", gap: 6 }}>
               <div style={{ display: "grid", gridTemplateColumns: NOM_COLS, gap: 6, alignItems: "end" }}>
@@ -8216,7 +8658,7 @@ function NominaHorarios({ empleados, sucursal, lista, onGuardar, onEliminar, onC
               </Fragment>
             );
           })}
-          {personal.length === 0 && <tr><td colSpan={10} style={{ ...nomTd, color: T.muted, padding: 18 }}>No hay personal en esta selección. Se agrega en Cuenta › Configuración de cuenta › Alta de personal.</td></tr>}
+          {personal.length === 0 && <tr><td colSpan={10} style={{ ...nomTd, color: T.muted, padding: 18 }}>No hay personal en esta selección. Se agrega en Cuenta › Administración › Alta de personal.</td></tr>}
         </tbody>
       </table>
       <div style={{ fontSize: 11.5, color: T.muted, marginTop: 12, lineHeight: 1.6 }}>
@@ -8232,7 +8674,7 @@ function ConfigCuentaPantalla({ onCerrarSesion, onVolver, onAbrirHorarios }) {
     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
       <header style={sx.header} className="noprint">
         <div>
-          <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Configuración de cuenta</div>
+          <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Administración</div>
           <div style={{ fontSize: 11, color: T.muted, letterSpacing: "0.04em", textTransform: "uppercase" }}>Cuenta</div>
         </div>
         <AccountMenu onCerrarSesion={onCerrarSesion} />
@@ -8363,7 +8805,7 @@ function HorariosPersonal({ onCerrarSesion, onVolver }) {
     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
       <header style={sx.header} className="noprint">
         <div>
-          <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Configuración de cuenta</div>
+          <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Administración</div>
           <div style={{ fontSize: 11, color: T.muted, letterSpacing: "0.04em", textTransform: "uppercase" }}>Alta de personal</div>
         </div>
         <AccountMenu onCerrarSesion={onCerrarSesion} />
@@ -14411,3 +14853,301 @@ const CSS = `
   .print-header-title { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 18px; letter-spacing: -0.01em; }
 }
 `;
+
+/* ============================================================
+   COTIZACIONES (Gestión › Cotizaciones, debajo de Nóminas).
+   Solo cuentas de CONC_USUARIOS. Colección "cotizaciones_almacen".
+   ============================================================ */
+function CotizacionesPantalla({ onCerrarSesion }) {
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <header style={sx.header} className="noprint">
+        <div>
+          <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Cotizaciones</div>
+        </div>
+        <AccountMenu onCerrarSesion={onCerrarSesion} />
+      </header>
+      <main style={sx.main}>
+        <div style={sx.h1row}><h1 style={sx.h1}>Cotizaciones</h1></div>
+        <AlmCotizaciones />
+      </main>
+    </div>
+  );
+}
+
+// Ayudas de formato y estilo que usa el código de Cotizaciones.
+const MESES_COT_ABR = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+const partesFechaCot = (iso) => String(iso || "").split("-").map(Number);
+const valFechaLarga = (iso) => { const [y, m, d] = partesFechaCot(iso); return y && m && d ? new Date(y, m - 1, d).toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" }) : "—"; };
+const valFecha = (iso) => { const [y, m, d] = partesFechaCot(iso); return y && m && d ? `${d} ${MESES_COT_ABR[m - 1]}` : "—"; };
+const valPesos2 = (n) => aiMoney(n);
+const valCant = (n) => Number(n).toLocaleString("es-MX", { maximumFractionDigits: 3 });
+const almTh = { padding: "8px 10px", textAlign: "left", fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.04em", background: T.paper, borderBottom: `1px solid ${T.line}`, whiteSpace: "nowrap" };
+const almTd = { padding: "10px", fontSize: 13, borderTop: `1px solid ${T.lineSoft}` };
+const almBuscar = () => ({ ...sx.sel, maxWidth: 420, fontSize: 13, padding: "9px 12px" });
+function AlmVacio({ titulo, children }) {
+  return (
+    <div style={{ ...sx.empty, padding: "28px 20px" }}>
+      <div style={{ fontSize: 14, fontWeight: 700, color: T.inkSoft, marginBottom: 4 }}>{titulo}</div>
+      {children && <div>{children}</div>}
+    </div>
+  );
+}
+
+/* ---------- Cotizaciones ----------
+   Mismo formato que el archivo "Cotizaciones_2026A": cada cotización es una solicitud de
+   compra con varias opciones (tiendas) para comparar el precio de una misma cosa:
+     { id, fecha, orden, solicitante, plaza, compra, observaciones,
+       fechaCompra, factura, proveedor,           // se llenan hasta que se compra
+       estado, registro,
+       items: [{ cantidad, tienda, descripcion, precio, enlace }] }
+   Cada renglón es una opción distinta (no se suman entre sí); el importe es cantidad × P.U.
+   Los precios son vigentes 7 días a partir de la fecha cotizada. */
+// El estado de una cotización es siempre "Pendiente de autorización": no se cambia desde aquí.
+const ESTADO_COT = "Pendiente de autorización";
+const VIGENCIA_COT_DIAS = 7;
+// Cotizaciones del formato anterior (proveedor + productos) se leen como renglones de tienda.
+const itemsCot = (c) => (Array.isArray(c.items) ? c.items : c.producto || c.descripcion ? [{ cantidad: c.cantidad, tienda: c.proveedor, producto: c.producto || c.descripcion, precio: c.precio }] : []).map((it) => ({
+  cantidad: it.cantidad, tienda: it.tienda ?? c.proveedor ?? "", descripcion: it.descripcion ?? it.producto ?? "", precio: it.precio, enlace: it.enlace || "",
+}));
+const compraCot = (c) => c.compra || (itemsCot(c)[0] && itemsCot(c)[0].descripcion) || "—";
+const importeCot = (it) => (Number(it.cantidad) || 1) * (Number(it.precio) || 0);
+// Precio unitario: respeta hasta 4 decimales (los importes van a 2).
+const valPesosU = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 4 }));
+const fechaCot = (f) => (f ? valFechaLarga(f) : "sin fecha");
+const vigenciaCot = (c) => (c.fecha ? sumarDiasInvISO(c.fecha, VIGENCIA_COT_DIAS) : "");
+const enlaceValido = (u) => /^https?:\/\//i.test(String(u || "").trim());
+
+function AlmCotizaciones() {
+  const [cots, setCots, listos] = usePersistedCollection("cotizaciones_almacen");
+  const [form, setForm] = useState(null);
+  const [rango, setRango] = useState(() => ({ desde: fechaLocalISO(), hasta: fechaLocalISO() })); // por default, hoy
+  const [verTodo, setVerTodo] = useState(false);
+  const [busca, setBusca] = useState("");
+  const hoy = fechaLocalISO();
+  const catalogo = useMemo(() => {
+    const uniq = (xs) => [...new Set(xs.filter(Boolean).map((x) => String(x).trim()))].sort((a, b) => a.localeCompare(b, "es"));
+    return {
+      tiendas: uniq(cots.flatMap((c) => itemsCot(c).map((it) => it.tienda))),
+      solicitantes: uniq(cots.map((c) => c.solicitante)),
+      plazas: uniq(cots.map((c) => c.plaza)),
+      proveedores: uniq(cots.map((c) => c.proveedor)),
+    };
+  }, [cots]);
+
+  if (!listos) return <div style={sx.empty}>Cargando cotizaciones…</div>;
+  const q = busca.trim().toLowerCase();
+  const visibles = cots
+    .filter((c) => verTodo || (c.fecha && c.fecha >= rango.desde && c.fecha <= rango.hasta))
+    .filter((c) => !q || [compraCot(c), c.solicitante, c.plaza, String(c.orden ?? "")].some((t) => String(t || "").toLowerCase().includes(q)) || itemsCot(c).some((it) => `${it.tienda} ${it.descripcion}`.toLowerCase().includes(q)))
+    .sort((a, b) => String(b.fecha || "").localeCompare(String(a.fecha || "")) || (Number(b.orden) || 0) - (Number(a.orden) || 0));
+  const nOpciones = visibles.reduce((s, c) => s + itemsCot(c).length, 0);
+  const siguienteOrden = cots.reduce((m, c) => Math.max(m, Number(c.orden) || 0), 0) + 1;
+  const guardar = (c) => { setCots((prev) => (prev.some((x) => x.id === c.id) ? prev.map((x) => (x.id === c.id ? c : x)) : [...prev, c])); setForm(null); if (!verTodo && (c.fecha < rango.desde || c.fecha > rango.hasta)) setRango({ desde: c.fecha, hasta: c.fecha }); };
+  const eliminar = (c) => { if (window.confirm(`¿Eliminar la cotización No. ${c.orden ?? "—"} (${compraCot(c)}) del ${fechaCot(c.fecha)}?`)) setCots((prev) => prev.filter((x) => x.id !== c.id)); };
+  const unDia = rango.desde === rango.hasta;
+  const esHoy = unDia && rango.desde === hoy;
+  const textoPeriodo = esHoy ? "de hoy" : unDia ? `del ${valFechaLarga(rango.desde)}` : `del ${valFecha(rango.desde)} al ${valFechaLarga(rango.hasta)}`;
+  // Flechas: mueven el día (o el rango completo) hacia atrás o adelante.
+  const mover = (n) => { const dias = Math.round((new Date(rango.hasta) - new Date(rango.desde)) / 864e5) + 1; setRango({ desde: sumarDiasInvISO(rango.desde, n * dias), hasta: sumarDiasInvISO(rango.hasta, n * dias) }); };
+  const navBtn = { border: `1px solid ${T.line}`, background: T.card, color: T.inkSoft, borderRadius: 9, padding: "9px 12px", fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" };
+  const td = { ...almTd, verticalAlign: "top" };
+  const dato = (etq, val) => (val ? <span style={{ fontSize: 12, color: T.muted }}>{etq} <strong style={{ color: T.ink, fontWeight: 600 }}>{val}</strong></span> : null);
+
+  return (
+    <div>
+      {form && <AlmFormCotizacion inicial={form} catalogo={catalogo} siguienteOrden={siguienteOrden} onGuardar={guardar} onCancelar={() => setForm(null)} />}
+
+      <div className="noprint" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginBottom: 16 }}>
+        {!verTodo && (
+          <>
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 600, color: T.inkSoft, marginBottom: 5 }}>Fecha o rango</div>
+              <RangoFechas desde={rango.desde} hasta={rango.hasta} onChange={(a, b) => setRango({ desde: a, hasta: b || a })} />
+            </div>
+            <button onClick={() => mover(-1)} style={navBtn} aria-label={unDia ? "Día anterior" : "Periodo anterior"}>‹</button>
+            <button onClick={() => mover(1)} style={navBtn} aria-label={unDia ? "Día siguiente" : "Periodo siguiente"}>›</button>
+            {!esHoy && <button onClick={() => setRango({ desde: hoy, hasta: hoy })} style={{ border: "none", background: "none", color: T.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", padding: "9px 4px" }}>Hoy</button>}
+          </>
+        )}
+        <label style={{ fontSize: 12, color: T.inkSoft, display: "flex", alignItems: "center", gap: 6, cursor: "pointer", paddingBottom: 10 }}>
+          <input type="checkbox" checked={verTodo} onChange={(e) => setVerTodo(e.target.checked)} /> Ver todas las fechas
+        </label>
+        <button className="actbtn" onClick={() => setForm({ fecha: verTodo || rango.hasta < hoy || rango.desde > hoy ? (verTodo ? hoy : rango.hasta) : hoy })} style={{ ...sx.actbtn, background: T.brand, padding: "9px 14px", marginLeft: "auto" }}>+ Nueva cotización</button>
+      </div>
+
+      <div style={{ ...sx.cards4, marginBottom: 16 }}>
+        <Metric big={String(visibles.length)} label="Cotizaciones" sub={verTodo ? "todas las fechas" : textoPeriodo} accent={T.brand} />
+        <Metric big={String(nOpciones)} label="Opciones cotizadas" sub="tiendas comparadas" accent={T.ink} />
+        <Metric big={String(visibles.length)} label="Por autorizar" sub="pendientes de autorización" accent={T.warn} />
+      </div>
+
+      <div className="noprint" style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 10 }}>
+        <input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Buscar compra, tienda, solicitante o No. de orden" className="sel" style={almBuscar()} />
+      </div>
+
+      {visibles.length === 0 ? (
+        <AlmVacio titulo={cots.length ? (verTodo ? "No hay cotizaciones que coincidan" : `No hay cotizaciones ${textoPeriodo}`) : "Todavía no hay cotizaciones"}>{cots.length && !verTodo ? "Elige otra fecha en el calendario o marca “Ver todas las fechas”." : "Registra la primera con “+ Nueva cotización”."}</AlmVacio>
+      ) : (
+        <div style={sx.list}>
+          {visibles.map((c) => {
+            const items = itemsCot(c);
+            const imps = items.map(importeCot).filter((n) => n > 0);
+            const minImp = imps.length ? Math.min(...imps) : null;
+            const hayComparacion = imps.length > 1;
+            const vence = vigenciaCot(c);
+            const vencida = !!vence && vence < hoy;
+            return (
+              <div key={c.id} style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 12, overflow: "hidden" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", flexWrap: "wrap", borderBottom: `1px solid ${T.line}` }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: T.inkSoft, background: T.lineSoft, padding: "3px 9px", borderRadius: 99, whiteSpace: "nowrap" }}>No. {c.orden ?? "—"}</span>
+                  <strong style={{ fontSize: 14 }}>{compraCot(c)}</strong>
+                  <span style={{ fontSize: 12, color: T.muted, whiteSpace: "nowrap" }}>{fechaCot(c.fecha)}</span>
+                  {dato("Solicitud", c.solicitante)}
+                  {dato("Plaza", c.plaza)}
+                  <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span title="El estado no se puede modificar" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, color: T.warn, background: T.warnSoft, padding: "4px 10px", borderRadius: 99, whiteSpace: "nowrap", cursor: "default", userSelect: "none" }}><Ico name="Lock" size={11} strokeWidth={2.4} />{ESTADO_COT}</span>
+                    <button className="actbtn" onClick={() => setForm(c)} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Editar</button>
+                    <button className="actbtn" onClick={() => eliminar(c)} style={{ ...sx.actbtn, background: "#fff", color: T.bad, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Eliminar</button>
+                  </span>
+                </div>
+                <div style={{ overflowX: "auto" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                    <thead><tr>{["Cant.", "Tienda", "Descripción", "P.U.", "Importe", "Liga"].map((t, i) => <th key={t} style={{ ...almTh, position: "static", textAlign: i === 3 || i === 4 ? "right" : i === 0 || i === 5 ? "center" : "left", fontSize: 10.5, padding: "7px 14px" }}>{t}</th>)}</tr></thead>
+                    <tbody>
+                      {items.map((it, i) => {
+                        const imp = importeCot(it);
+                        const barata = hayComparacion && imp > 0 && imp === minImp;
+                        return (
+                          <tr key={i} style={barata ? { background: T.okSoft } : undefined}>
+                            <td style={{ ...td, textAlign: "center", whiteSpace: "nowrap", paddingLeft: 14 }}>{it.cantidad === "" || it.cantidad == null ? "—" : valCant(it.cantidad)}</td>
+                            <td style={{ ...td, fontWeight: 600, whiteSpace: "nowrap" }}>{it.tienda || "—"}</td>
+                            <td style={{ ...td, minWidth: 220 }}>{it.descripcion}{barata && <span style={{ marginLeft: 6, fontSize: 10, fontWeight: 700, color: T.ok, background: "#fff", padding: "1px 6px", borderRadius: 99, whiteSpace: "nowrap" }}>más barata</span>}</td>
+                            <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>{valPesosU(it.precio)}</td>
+                            <td style={{ ...td, textAlign: "right", fontWeight: 700, whiteSpace: "nowrap" }}>{valPesos2(imp)}</td>
+                            <td style={{ ...td, textAlign: "center", paddingRight: 14 }}>
+                              {enlaceValido(it.enlace) ? <a href={it.enlace} target="_blank" rel="noreferrer" title={it.enlace} aria-label="Abrir liga" style={{ color: T.brand, display: "inline-flex" }}><Ico name="ExternalLink" size={15} /></a> : it.enlace ? <span title={it.enlace} style={{ fontSize: 11, color: T.muted, cursor: "help" }}>nota</span> : <span style={{ color: T.muted }}>—</span>}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", padding: "10px 16px", borderTop: `1px solid ${T.line}`, background: T.lineSoft }}>
+                  {c.observaciones && <span style={{ fontSize: 12, color: T.inkSoft, flexBasis: "100%" }}><strong style={{ fontWeight: 700 }}>Observaciones:</strong> {c.observaciones}</span>}
+                  <span style={{ fontSize: 12, color: vencida ? T.bad : T.muted }}>Precios válidos por {VIGENCIA_COT_DIAS} días · {vence ? <>{vencida ? "vencieron el" : "hasta el"} <strong>{valFechaLarga(vence)}</strong></> : "sin fecha de cotización"}</span>
+                  {dato("Fecha de compra", c.fechaCompra ? valFechaLarga(c.fechaCompra) : "")}
+                  {dato("Factura", c.factura)}
+                  {dato("Proveedor", c.proveedor)}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCancelar }) {
+  const itemVacio = () => ({ k: Math.random(), cantidad: "1", tienda: "", descripcion: "", precio: "", enlace: "" });
+  const [f, setF] = useState(() => ({ fecha: fechaLocalISO(), orden: inicial.id ? "" : String(siguienteOrden), solicitante: "", plaza: "", compra: "", observaciones: "", fechaCompra: "", factura: "", proveedor: "", ...inicial, ...(inicial.id ? { orden: String(inicial.orden ?? ""), compra: compraCot(inicial) === "—" ? "" : compraCot(inicial) } : {}) }));
+  const [items, setItems] = useState(() => (inicial.id ? itemsCot(inicial).map((it) => ({ k: Math.random(), cantidad: String(it.cantidad ?? ""), tienda: it.tienda || "", descripcion: it.descripcion || "", precio: String(it.precio ?? ""), enlace: it.enlace || "" })) : [itemVacio()]));
+  const [error, setError] = useState("");
+  const set = (k, v) => { setF((x) => ({ ...x, [k]: v })); setError(""); };
+  const setItem = (key, campo, v) => { setItems((prev) => prev.map((it) => (it.k === key ? { ...it, [campo]: v } : it))); setError(""); };
+
+  const guardar = () => {
+    if (!f.fecha) return setError("Elige la fecha de la cotización.");
+    if (!String(f.orden).trim() || !(Number(f.orden) > 0)) return setError("Escribe el No. de orden.");
+    if (!f.solicitante.trim()) return setError("Escribe quién hace la solicitud.");
+    if (!f.compra.trim()) return setError("Escribe qué se va a comprar.");
+    const usados = items.filter((it) => it.tienda.trim() || it.descripcion.trim() || it.precio !== "" || it.enlace.trim());
+    if (!usados.length) return setError("Agrega al menos una opción de compra.");
+    for (const [i, it] of usados.entries()) {
+      const n = `la opción ${i + 1}`;
+      if (!it.tienda.trim()) return setError(`Falta la tienda de ${n}.`);
+      if (!it.descripcion.trim()) return setError(`Falta la descripción de ${n}.`);
+      if (!(Number(it.cantidad) > 0)) return setError(`Falta la cantidad de ${n}.`);
+      if (!(Number(it.precio) > 0)) return setError(`Falta el P.U. de ${n}.`);
+    }
+    const { producto, cantidad, unidad, precio, iva, nota, ...resto } = f; // quita campos del formato anterior
+    onGuardar({ ...resto, orden: Number(f.orden), estado: ESTADO_COT, id: f.id || Date.now() + Math.random(), solicitante: f.solicitante.trim(), plaza: f.plaza.trim(), compra: f.compra.trim(), items: usados.map((it) => ({ cantidad: Number(it.cantidad), tienda: it.tienda.trim(), descripcion: it.descripcion.trim(), precio: Number(it.precio), enlace: it.enlace.trim() })), registro: f.registro || nombreParaSaludo() });
+  };
+
+  const campo = { ...sx.sel, fontSize: 13, padding: "9px 10px" };
+  const etq = { fontSize: 11, fontWeight: 600, color: T.inkSoft, marginBottom: 5, display: "block" };
+  const cols = "62px 140px minmax(0, 1fr) 100px 28px";
+  return (
+    <div onClick={onCancelar} style={{ position: "fixed", inset: 0, background: "rgba(22,22,27,.45)", zIndex: 60, display: "grid", placeItems: "center", padding: 20 }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Cotización" style={{ background: T.card, borderRadius: 16, width: "min(780px, 100%)", maxHeight: "90vh", overflow: "auto", padding: "20px 22px", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
+        <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 20, fontWeight: 600, marginBottom: 14 }}>{inicial.id ? "Editar cotización" : "Nueva cotización"}</div>
+        <datalist id="alm-tiendas-cot">{catalogo.tiendas.map((p) => <option key={p} value={p} />)}</datalist>
+        <datalist id="alm-solicitantes-cot">{catalogo.solicitantes.map((p) => <option key={p} value={p} />)}</datalist>
+        <datalist id="alm-plazas-cot">{catalogo.plazas.map((p) => <option key={p} value={p} />)}</datalist>
+        <datalist id="alm-proveedores-cot">{catalogo.proveedores.map((p) => <option key={p} value={p} />)}</datalist>
+
+        <div style={{ display: "grid", gridTemplateColumns: "170px 110px minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
+          <label><span style={etq}>Fecha</span><input type="date" value={f.fecha} onChange={(e) => set("fecha", e.target.value)} className="sel" style={campo} /></label>
+          <label><span style={etq}>No. orden</span><input type="number" min="1" step="1" inputMode="numeric" value={f.orden} onChange={(e) => set("orden", e.target.value)} className="sel" style={campo} /></label>
+          <label><span style={etq}>Solicitud</span><input list="alm-solicitantes-cot" value={f.solicitante} onChange={(e) => set("solicitante", e.target.value)} placeholder="Quién solicita" className="sel" style={campo} /></label>
+          <label><span style={etq}>Plaza</span><input list="alm-plazas-cot" value={f.plaza} onChange={(e) => set("plaza", e.target.value)} placeholder="Plaza" className="sel" style={campo} /></label>
+        </div>
+        <label style={{ display: "block", marginTop: 12 }}><span style={etq}>Compra</span><input value={f.compra} onChange={(e) => set("compra", e.target.value)} placeholder="Qué se va a comprar (ej. Horno microondas)" className="sel" style={campo} /></label>
+
+        <div style={{ ...sx.sectionTitle, margin: "18px 0 8px" }}>Opciones cotizadas</div>
+        <div style={{ display: "grid", gridTemplateColumns: cols, gap: 8, fontSize: 11, fontWeight: 600, color: T.inkSoft, marginBottom: 6 }}>
+          <span>Cant.</span><span>Tienda</span><span>Descripción</span><span>P.U.</span><span />
+        </div>
+        <div style={{ display: "grid", gap: 10 }}>
+          {items.map((it) => {
+            const imp = (Number(it.cantidad) || 0) * (Number(it.precio) || 0);
+            return (
+              <div key={it.k} style={{ display: "grid", gap: 6 }}>
+                <div style={{ display: "grid", gridTemplateColumns: cols, gap: 8, alignItems: "center" }}>
+                  <input type="number" min="0" step="any" inputMode="decimal" value={it.cantidad} onChange={(e) => setItem(it.k, "cantidad", e.target.value)} aria-label="Cantidad" className="sel" style={{ ...campo, textAlign: "center" }} />
+                  <input list="alm-tiendas-cot" value={it.tienda} onChange={(e) => setItem(it.k, "tienda", e.target.value)} placeholder="Tienda" aria-label="Tienda" className="sel" style={campo} />
+                  <input value={it.descripcion} onChange={(e) => setItem(it.k, "descripcion", e.target.value)} placeholder="Descripción del producto" aria-label="Descripción" className="sel" style={campo} />
+                  <input type="number" min="0" step="any" inputMode="decimal" value={it.precio} onChange={(e) => setItem(it.k, "precio", e.target.value)} placeholder="$" aria-label="Precio unitario" className="sel" style={{ ...campo, textAlign: "right" }} />
+                  <button type="button" onClick={() => setItems((prev) => (prev.length > 1 ? prev.filter((x) => x.k !== it.k) : [itemVacio()]))} title="Quitar opción" aria-label="Quitar opción" style={{ border: "none", background: "none", color: T.muted, cursor: "pointer", fontSize: 18, lineHeight: 1 }}>×</button>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 10, alignItems: "center", paddingRight: 36 }}>
+                  <input value={it.enlace} onChange={(e) => setItem(it.k, "enlace", e.target.value)} placeholder="Liga del producto (opcional)" aria-label="Liga" className="sel" style={{ ...campo, fontSize: 12, padding: "7px 10px" }} />
+                  <span style={{ fontSize: 11.5, color: T.muted, whiteSpace: "nowrap" }}>Importe: <strong style={{ color: T.inkSoft }}>{imp > 0 ? valPesos2(imp) : "—"}</strong></span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <button type="button" onClick={() => setItems((prev) => [...prev, itemVacio()])} style={{ ...sx.back, marginTop: 10, marginBottom: 0 }}>+ Agregar opción</button>
+
+        <label style={{ display: "block", marginTop: 16 }}><span style={etq}>Observaciones (opcional)</span><input value={f.observaciones} onChange={(e) => set("observaciones", e.target.value)} className="sel" style={campo} /></label>
+
+        <div style={{ display: "grid", gridTemplateColumns: "230px minmax(0, 1fr)", gap: 12, marginTop: 12 }}>
+          <div>
+            <span style={etq}>Estado</span>
+            <div title="El estado no se puede modificar" style={{ position: "relative" }}>
+              <input value={ESTADO_COT} disabled aria-label="Estado (bloqueado)" className="sel" style={{ ...campo, background: T.lineSoft, color: T.inkSoft, WebkitTextFillColor: T.inkSoft, opacity: 1, fontWeight: 700, cursor: "not-allowed", paddingRight: 34, userSelect: "none" }} />
+              <span aria-hidden="true" style={{ position: "absolute", right: 11, top: "50%", transform: "translateY(-50%)", color: T.muted, display: "flex", pointerEvents: "none" }}><Ico name="Lock" size={14} /></span>
+            </div>
+          </div>
+          <div style={{ fontSize: 12, color: T.muted, alignSelf: "end", paddingBottom: 10 }}>Precios válidos por {VIGENCIA_COT_DIAS} días a partir de la fecha cotizada{f.fecha ? <> (hasta el <strong>{valFechaLarga(sumarDiasInvISO(f.fecha, VIGENCIA_COT_DIAS))}</strong>)</> : null}.</div>
+        </div>
+
+        <div style={{ ...sx.sectionTitle, margin: "16px 0 8px" }}>Al comprar (opcional)</div>
+        <div style={{ display: "grid", gridTemplateColumns: "170px minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
+          <label><span style={etq}>Fecha de compra</span><input type="date" value={f.fechaCompra} onChange={(e) => set("fechaCompra", e.target.value)} className="sel" style={campo} /></label>
+          <label><span style={etq}>Factura</span><input value={f.factura} onChange={(e) => set("factura", e.target.value)} className="sel" style={campo} /></label>
+          <label><span style={etq}>Proveedor</span><input list="alm-proveedores-cot" value={f.proveedor} onChange={(e) => set("proveedor", e.target.value)} className="sel" style={campo} /></label>
+        </div>
+
+        {error && <div style={{ marginTop: 12, fontSize: 12.5, color: T.bad, background: T.badSoft, padding: "8px 12px", borderRadius: 8 }}>{error}</div>}
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 18, paddingTop: 14, borderTop: `1px solid ${T.lineSoft}`, flexWrap: "wrap" }}>
+          <button className="actbtn" onClick={onCancelar} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "9px 14px" }}>Cancelar</button>
+          <button className="actbtn" onClick={guardar} style={{ ...sx.actbtn, background: T.brand, padding: "9px 16px" }}>{inicial.id ? "Guardar cambios" : "Guardar cotización"}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
