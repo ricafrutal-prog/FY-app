@@ -15058,7 +15058,7 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
   const set = (k, v) => { setF((x) => ({ ...x, [k]: v })); setError(""); };
   const setItem = (key, campo, v) => { setItems((prev) => prev.map((it) => (it.k === key ? { ...it, [campo]: v } : it))); setError(""); };
 
-  const guardar = () => {
+  const guardarInterno = () => {
     if (!f.fecha) return setError("Elige la fecha de la cotización.");
     if (!String(f.orden).trim() || !(Number(f.orden) > 0)) return setError("Escribe el No. de orden.");
     if (!f.solicitante.trim()) return setError("Escribe quién hace la solicitud.");
@@ -15073,9 +15073,11 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
       if (!(Number(it.precio) > 0)) return setError(`Falta el P.U. de ${n}.`);
     }
     const { producto, cantidad, unidad, precio, iva, nota, ...resto } = f; // quita campos del formato anterior
-    onGuardar({ ...resto, orden: Number(f.orden), estado: ESTADO_COT, id: f.id || Date.now() + Math.random(), solicitante: f.solicitante.trim(), plaza: f.plaza.trim(), compra: f.compra.trim(), items: usados.map((it) => ({ cantidad: Number(it.cantidad), tienda: it.tienda.trim(), descripcion: it.descripcion.trim(), precio: Number(it.precio), enlace: it.enlace.trim() })), registro: f.registro || nombreParaSaludo() });
+    onGuardar({ ...resto, orden: Number(f.orden), estado: ESTADO_COT, id: f.id || Date.now() + Math.random(), solicitante: f.solicitante.trim(), plaza: f.plaza.trim(), compra: f.compra.trim(), items: usados.map((it) => ({ cantidad: Number(it.cantidad), tienda: it.tienda.trim(), descripcion: it.descripcion.trim(), precio: Number(it.precio), enlace: it.enlace.trim() })), registro: f.registro || getUsername() });
   };
 
+  // Si algo falla al guardar, se avisa en la propia ventana (antes solo se quedaba abierta sin decir nada).
+  const guardar = () => { try { guardarInterno(); } catch (e) { console.error("Cotizaciones:", e); setError(`No se pudo guardar: ${e?.message || e}`); } };
   const campo = { ...sx.sel, fontSize: 13, padding: "9px 10px" };
   const etq = { fontSize: 11, fontWeight: 600, color: T.inkSoft, marginBottom: 5, display: "block" };
   const cols = "62px 140px minmax(0, 1fr) 100px 28px";
@@ -15142,7 +15144,7 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
           <label><span style={etq}>Proveedor</span><input list="alm-proveedores-cot" value={f.proveedor} onChange={(e) => set("proveedor", e.target.value)} className="sel" style={campo} /></label>
         </div>
 
-        {error && <div style={{ marginTop: 12, fontSize: 12.5, color: T.bad, background: T.badSoft, padding: "8px 12px", borderRadius: 8 }}>{error}</div>}
+        {error && <div ref={(el) => { if (el) el.scrollIntoView({ block: "nearest" }); }} role="alert" style={{ marginTop: 12, fontSize: 12.5, color: T.bad, background: T.badSoft, padding: "8px 12px", borderRadius: 8 }}>{error}</div>}
         <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 8, marginTop: 18, paddingTop: 14, borderTop: `1px solid ${T.lineSoft}`, flexWrap: "wrap" }}>
           <button className="actbtn" onClick={onCancelar} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "9px 14px" }}>Cancelar</button>
           <button className="actbtn" onClick={guardar} style={{ ...sx.actbtn, background: T.brand, padding: "9px 16px" }}>{inicial.id ? "Guardar cambios" : "Guardar cotización"}</button>
