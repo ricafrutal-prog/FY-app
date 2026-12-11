@@ -5117,6 +5117,11 @@ function AISalidaRevision({ datos, onAtras, onFinalizar, soloLectura, onCerrar }
     <div style={{ display: "grid", gap: 14 }}>
       <div style={{ ...sx.repCard, display: "grid", gap: 16 }}>
         {soloLectura && <PrintHeader titulo="Detalle Entrega" />}
+        {datos.estado === "anulado" && (
+          <div style={{ background: T.badSoft, color: T.bad, borderRadius: 10, padding: "10px 14px", fontSize: 12.5 }}>
+            <strong>ENTREGA ANULADA</strong>{datos.anuladoPor ? ` por ${datos.anuladoPor}` : ""}{datos.anuladoEn ? ` el ${fechaTexto(String(datos.anuladoEn).slice(0, 10))}` : ""}. {datos.motivoAnulacion ? `Motivo: ${datos.motivoAnulacion}. ` : ""}No cuenta contra el saldo de efectivo.
+          </div>
+        )}
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <div style={{ fontWeight: 700, fontSize: 14 }}>{soloLectura ? "Detalle de la entrega" : "Revisión de la entrega"}</div>
           <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -5186,7 +5191,8 @@ const aiCuentaHaciaSaldo = (c) => c.estado === "finalizado" || c.estado === "rev
 const aiTotalTeoricoConteo = (c) => c.bloques.reduce((s, b) => s + aiTotalConteo(b.cantidades), 0);
 const aiDiferenciaConteo = (c) => Math.round((aiTotalConteo(c.consolidado) + (Number(c.salidaCentavos) || 0) - aiTotalTeoricoConteo(c)) * 100) / 100;
 
-function AISaldoEfectivo({ conteos, salidas, sucursales = [], onSalir }) {
+function AISaldoEfectivo({ conteos, salidas: salidasTodas, sucursales = [], onSalir }) {
+  const salidas = salidasTodas.filter((x) => x.estado !== "anulado"); // una entrega anulada no resta del saldo
   const contado = conteos.filter(aiCuentaHaciaSaldo).reduce((s, c) => s + aiTotalConteo(c.consolidado), 0);
   const entregado = salidas.reduce((s, x) => s + (Number(x.monto) || 0), 0);
   const disponible = Math.round((contado - entregado) * 100) / 100;
@@ -5379,6 +5385,46 @@ function AISaldoEfectivo({ conteos, salidas, sucursales = [], onSalir }) {
   );
 }
 
+/* Anular una entrega ya finalizada (solo dueños). No se borra: conserva su folio, queda marcada como ANULADA con quién,
+   cuándo y por qué, y deja de restar del saldo de efectivo. Si Tesorería ya la recibió, primero hay que quitarla allá. */
+function AIAnularEntrega({ salida, onCancelar, onConfirmar }) {
+  const [motivo, setMotivo] = useState("");
+  const [estado, setEstado] = useState("verificando"); // verificando | libre | ligada | error
+  const [donde, setDonde] = useState("");
+  useEffect(() => {
+    let vivo = true;
+    apiFetch("/api/collections/tesoreria_capturas").then((r) => (r.ok ? r.json() : Promise.reject(new Error("no se pudo leer Tesorería"))))
+      .then((caps) => {
+        if (!vivo) return;
+        const c = (Array.isArray(caps) ? caps : []).find((x) => (x.movimientos || []).some((m) => m.entregaId != null && String(m.entregaId) === String(salida.id)));
+        if (c) { setDonde(`captura de Tesorería del ${c.fecha || "—"}${c.folio ? ` (folio ${c.folio})` : ""}`); setEstado("ligada"); } else setEstado("libre");
+      })
+      .catch(() => vivo && setEstado("error"));
+    return () => { vivo = false; };
+  }, [salida.id]);
+  const ok = estado === "libre" && motivo.trim().length >= 5;
+  return createPortal(
+    <div onMouseDown={(e) => { if (e.target === e.currentTarget) onCancelar(); }} style={{ position: "fixed", inset: 0, background: "rgba(22,22,27,.45)", zIndex: 9999, display: "grid", placeItems: "center", padding: 20 }}>
+      <div style={{ background: "#fff", borderRadius: 14, width: "min(460px, 100%)", padding: "20px 22px", boxShadow: "0 20px 50px rgba(0,0,0,.3)", display: "grid", gap: 12 }}>
+        <div style={{ fontWeight: 700, fontSize: 16 }}>Anular entrega — Folio {salida.folio}</div>
+        <div style={{ fontSize: 13, color: T.inkSoft }}>{fechaTexto(salida.fecha)} · {aiMoney(salida.monto)} · entregó {salida.entrega} · recibió {salida.recibe}</div>
+        <div style={{ fontSize: 12.5, color: T.muted }}>La entrega no se borra: conserva su folio, queda como ANULADA y su monto vuelve al saldo de efectivo. Esto no se puede deshacer.</div>
+        {estado === "verificando" && <div style={{ fontSize: 12.5, color: T.muted }}>Revisando Tesorería…</div>}
+        {estado === "ligada" && <div style={{ fontSize: 12.5, color: T.bad, background: T.badSoft, borderRadius: 8, padding: "8px 12px" }}>Esta entrega ya fue recibida en Tesorería ({donde}). Primero quita ese renglón en Tesorería y después anúlala aquí.</div>}
+        {estado === "error" && <div style={{ fontSize: 12.5, color: T.bad, background: T.badSoft, borderRadius: 8, padding: "8px 12px" }}>No pude comprobar si Tesorería ya la recibió. Intenta de nuevo.</div>}
+        <label style={{ display: "grid", gap: 5, fontSize: 11.5, fontWeight: 600, color: T.inkSoft }}>Motivo de la anulación (obligatorio)
+          <textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} rows={3} placeholder="Ej. Se capturó por error, no fue una salida real" className="sel" style={{ ...sx.sel, resize: "vertical", fontFamily: "inherit" }} />
+        </label>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+          <button onClick={onCancelar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+          <button disabled={!ok} onClick={() => { if (window.confirm(`¿Seguro que quieres anular la entrega Folio ${salida.folio} por ${aiMoney(salida.monto)}?`)) onConfirmar(motivo.trim()); }} className="actbtn" style={{ ...sx.actbtn, background: T.bad, opacity: ok ? 1 : 0.5 }}>Anular entrega</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function AISalidas({ salidas, setSalidas, conteos, onSalir }) {
   const [paso, setPaso] = useState("lista"); // lista | captura | revision | ver
   const [borrador, setBorrador] = useState(null);
@@ -5391,8 +5437,14 @@ function AISalidas({ salidas, setSalidas, conteos, onSalir }) {
 
   const hayEnProceso = salidas.some((s) => s.estado === "proceso");
   const contado = conteos.filter(aiCuentaHaciaSaldo).reduce((s, c) => s + aiTotalConteo(c.consolidado), 0);
-  const entregado = salidas.reduce((s, x) => s + (Number(x.monto) || 0), 0);
+  const entregado = salidas.filter((x) => x.estado !== "anulado").reduce((s, x) => s + (Number(x.monto) || 0), 0); // las anuladas no restan del saldo
   const disponible = Math.round((contado - entregado) * 100) / 100;
+  const [anulando, setAnulando] = useState(null);
+  const puedeAnular = ["administrador_ricardo", "administrador_ramiro", "administrador_carlos"].includes(getUsername());
+  const anular = (s, motivo) => {
+    setSalidas((prev) => prev.map((x) => (x.id === s.id ? { ...x, estado: "anulado", anuladoPor: getUsername(), anuladoEn: new Date().toISOString(), motivoAnulacion: motivo, estadoAntes: x.estado } : x)));
+    setAnulando(null);
+  };
 
   // Guarda o actualiza una entrega. "proceso" es un borrador que se puede retomar;
   // "finalizado" ya quedó lista con sus confirmaciones y cuenta contra el saldo.
@@ -5421,6 +5473,7 @@ function AISalidas({ salidas, setSalidas, conteos, onSalir }) {
       {paso === "revision" && borrador && <AISalidaRevision datos={borrador} onAtras={() => setPaso("captura")} onFinalizar={() => persistir(borrador, "finalizado")} />}
       {paso === "ver" && verSalida && <AISalidaRevision datos={verSalida} soloLectura onCerrar={() => { setVerSalida(null); setIdActivo(null); setPaso("lista"); }} />}
 
+      {anulando && <AIAnularEntrega salida={anulando} onCancelar={() => setAnulando(null)} onConfirmar={(motivo) => anular(anulando, motivo)} />}
       {paso === "lista" && (
         <>
           {salidas.length === 0 ? <div style={sx.empty}>Aún no hay entregas de efectivo registradas.</div> : (
@@ -5428,7 +5481,7 @@ function AISalidas({ salidas, setSalidas, conteos, onSalir }) {
             <AIListToolbar items={salidas} mes={mesF} setMes={setMesF} anio={anioF} setAnio={setAnioF} titulo="Entrega de Efectivo" columnas={[
               { titulo: "Folio", valor: (s) => s.folio },
               { titulo: "Fecha", valor: (s) => s.fecha },
-              { titulo: "Estado", valor: (s) => (s.estado === "finalizado" ? "Finalizado" : "En proceso") },
+              { titulo: "Estado", valor: (s) => (s.estado === "anulado" ? "Anulada" : s.estado === "finalizado" ? "Finalizado" : "En proceso") },
               { titulo: "Recibe", valor: (s) => s.recibe },
               { titulo: "Entrega", valor: (s) => s.entrega },
               { titulo: "Monto", valor: (s) => aiMoney(s.monto) },
@@ -5441,13 +5494,16 @@ function AISalidas({ salidas, setSalidas, conteos, onSalir }) {
                     <div>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                         <strong>Folio {s.folio}</strong> · {s.fecha} · a {s.recibe || s.destinatario}
-                        <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, color: s.estado === "finalizado" ? T.ok : T.warn, background: s.estado === "finalizado" ? T.okSoft : T.warnSoft }}>{s.estado === "finalizado" ? "Finalizado" : "En proceso"}</span>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, color: s.estado === "anulado" ? T.bad : s.estado === "finalizado" ? T.ok : T.warn, background: s.estado === "anulado" ? T.badSoft : s.estado === "finalizado" ? T.okSoft : T.warnSoft }}>{s.estado === "anulado" ? "Anulada" : s.estado === "finalizado" ? "Finalizado" : "En proceso"}</span>
                       </div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-                      <div style={{ fontWeight: 700 }}>{aiMoney(s.monto)}</div>
-                      {s.estado === "finalizado" ? (
-                        <button onClick={() => abrirVer(s)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 10px", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Ver</button>
+                      <div style={{ fontWeight: 700, textDecoration: s.estado === "anulado" ? "line-through" : "none", color: s.estado === "anulado" ? T.muted : undefined }}>{aiMoney(s.monto)}</div>
+                      {s.estado === "finalizado" || s.estado === "anulado" ? (
+                        <>
+                          <button onClick={() => abrirVer(s)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 10px", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Ver</button>
+                          {s.estado === "finalizado" && puedeAnular && <button onClick={() => setAnulando(s)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 10px", background: "#fff", color: T.bad, border: `1px solid ${T.line}` }}>Anular</button>}
+                        </>
                       ) : (
                         <button onClick={() => abrirContinuar(s)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "5px 10px", background: T.brand }}>Continuar</button>
                       )}

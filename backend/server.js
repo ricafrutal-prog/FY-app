@@ -498,6 +498,7 @@ app.get("/api/collections/:name", requireAuth, checkCollection, checkCollectionR
 app.post("/api/collections/:name", requireAuth, checkCollection, checkCollectionRole, asyncRoute(async (req, res) => {
   const item = req.body;
   if (item == null || item.id == null) return res.status(400).json({ error: "El item necesita un id" });
+  if (req.params.name === "salidas" && item.estado === "anulado") return res.status(403).json({ error: "Una entrega nueva no se puede crear anulada." });
   if (req.user.role === "sucursal") {
     if (SUCURSAL_PERMISOS[req.params.name] === "ro") return res.status(403).json({ error: "No puedes agregar esto — pídele a tu administrador." });
     item.sucursal = req.user.sucursal; // no puede capturar a nombre de otra sucursal
@@ -523,6 +524,11 @@ app.put("/api/collections/:name/:id", requireAuth, checkCollection, checkCollect
     if (existente && existente.sucursal !== req.user.sucursal) return res.status(403).json({ error: "No tienes permiso para esto" });
     item.sucursal = req.user.sucursal;
     item.capturadoPor = req.user.username;
+  }
+  if (req.params.name === "salidas") { // anular una entrega de efectivo: solo dueños, desde "finalizado", y ya no se puede cambiar
+    const ya = await getItem("salidas", req.params.id);
+    if (ya && ya.estado === "anulado") return res.status(403).json({ error: "Una entrega anulada ya no se puede modificar." });
+    if (item && item.estado === "anulado" && (!ya || ya.estado !== "finalizado" || !DUENOS.has(req.user.username))) return res.status(403).json({ error: "No tienes permiso para anular esta entrega." });
   }
   const previo = IGNORAR_BITACORA.has(req.params.name) ? null : await getItem(req.params.name, req.params.id);
   await upsertItem(req.params.name, req.params.id, item);
