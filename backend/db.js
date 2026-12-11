@@ -67,6 +67,20 @@ export async function initDb() {
       iniciada TIMESTAMPTZ NOT NULL DEFAULT now(),
       ultima_actividad TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+
+    -- Bitácora de cambios: quién creó, editó o eliminó qué y cuándo (no guarda los datos completos, solo un resumen).
+    CREATE TABLE IF NOT EXISTS bitacora (
+      id BIGSERIAL PRIMARY KEY,
+      ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+      usuario TEXT NOT NULL,
+      rol TEXT,
+      accion TEXT NOT NULL,
+      coleccion TEXT NOT NULL,
+      item_id TEXT,
+      resumen TEXT,
+      cambios JSONB
+    );
+    CREATE INDEX IF NOT EXISTS bitacora_ts_idx ON bitacora (ts DESC);
   `);
 }
 
@@ -202,4 +216,56 @@ export async function setList(name, data) {
      ON CONFLICT (name) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
     [name, JSON.stringify(data)]
   );
+}
+
+/* ---- Bitácora de cambios ---- */
+
+export async function registrarBitacora({ usuario, rol, accion, coleccion, itemId, resumen, cambios }) {
+  await pool.query(
+    "INSERT INTO bitacora (usuario, rol, accion, coleccion, item_id, resumen, cambios) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    [usuario, rol || null, accion, coleccion, itemId == null ? null : String(itemId), (resumen || "").slice(0, 600), cambios ? JSON.stringify(cambios) : null]
+  );
+}
+
+// Filtros: desde/hasta (fechas AAAA-MM-DD en hora de Monterrey), usuario, colecciones (arreglo), texto. Más reciente primero.
+export async function listarBitacora({ desde, hasta, usuario, colecciones, q, limit = 100, offset = 0 }) {
+  const cond = [], par = [];
+  const p = (v) => { par.push(v); return `$${par.length}`; };
+  if (desde) cond.push(`(ts AT TIME ZONE 'America/Monterrey')::date >= ${p(desde)}::date`);
+  if (hasta) cond.push(`(ts AT TIME ZONE 'America/Monterrey')::date <= ${p(hasta)}::date`);
+  if (usuario) cond.push(`usuario = ${p(usuario)}`);
+  if (colecciones && colecciones.length) cond.push(`coleccion = ANY(${p(colecciones)})`);
+  if (q) cond.push(`(resumen ILIKE ${p(`%${q}%`)} OR usuario ILIKE ${p(`%${q}%`)})`);
+  const where = cond.length ? `WHERE ${cond.join(" AND ")}` : "";
+  const total = Number((await pool.query(`SELECT count(*) AS n FROM bitacora ${where}`, par)).rows[0].n);
+  const { rows } = await pool.query(
+    `SELECT id, ts, usuario, rol, accion, coleccion, item_id, resumen, cambios FROM bitacora ${where} ORDER BY ts DESC, id DESC LIMIT ${p(Math.min(Number(limit) || 100, 500))} OFFSET ${p(Number(offset) || 0)}`,
+    par
+  );
+  return { total, filas: rows };
+}
+
+export async function usuariosEnBitacora() {
+  const { rows } = await pool.query("SELECT DISTINCT usuario FROM bitacora ORDER BY usuario");
+  return rows.map((r) => r.usuario);
+}
+
+// Una sola vez (cuando la bitácora está vacía): arma un historial aproximado de los últimos 30 días
+// con la "última modificación" de cada registro. No trae el detalle de qué cambió, y si un registro
+// se editó varias veces solo aparece la última. Si el registro no guardó quién lo hizo, dice "(no se guardó quién)".
+export async function reconstruirBitacoraInicial(dias = 30) {
+  const { rows } = await pool.query("SELECT count(*)::int AS n FROM bitacora");
+  if (rows[0].n > 0) return 0;
+  const r = await pool.query(
+    `INSERT INTO bitacora (ts, usuario, rol, accion, coleccion, item_id, resumen, cambios)
+     SELECT updated_at,
+            COALESCE(NULLIF(data->>'editadoPor',''), NULLIF(data->>'registradoPor',''), NULLIF(data->>'creadoPor',''), NULLIF(data->>'capturadoPor',''), NULLIF(data->>'registro',''), '(no se guardó quién)'),
+            NULL, 'editar', collection, id,
+            'Última modificación: ' || COALESCE(NULLIF(data->>'nombre',''), NULLIF(data->>'cliente',''), NULLIF(data->>'folio',''), NULLIF(data->>'mes',''), NULLIF(data->>'fecha',''), id),
+            '{"reconstruido":true}'::jsonb
+     FROM collection_items
+     WHERE updated_at >= now() - ($1 || ' days')::interval AND collection <> 'borradores_conteo'`,
+    [String(dias)]
+  );
+  return r.rowCount;
 }

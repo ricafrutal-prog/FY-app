@@ -5,7 +5,7 @@ import fs from "fs";
 import bcrypt from "bcryptjs";
 import { fileURLToPath } from "url";
 import { randomUUID } from "crypto";
-import { initDb, listCollection, upsertItem, deleteItem, getItem, getList, setList, getUserByUsername, updatePreferencias, abrirSesion, cerrarSesion, listarSesiones, listUsers } from "./db.js";
+import { initDb, listCollection, upsertItem, deleteItem, getItem, getList, setList, getUserByUsername, updatePreferencias, abrirSesion, cerrarSesion, listarSesiones, listUsers, registrarBitacora, listarBitacora, usuariosEnBitacora, reconstruirBitacoraInicial } from "./db.js";
 import { signToken, requireAuth, requireAdmin, requireAdminOInventarios, SOLO_NOMINAS } from "./auth.js";
 import { odooLogin, odooExecuteKw, fechaLocalMx, sumarDiasISO } from "./odoo.js";
 import { ODOO_SUCURSAL_A_CONFIG } from "./odoo-sucursales.js";
@@ -79,11 +79,19 @@ const COLLECTIONS = new Set([
   "tesoreria_saldo",          // Tesorería: saldo inicial (un solo documento, se pide la primera vez)
   "tesoreria_arqueos",        // Tesorería: arqueos del efectivo físico contra el saldo del sistema
   "nominas_semanas",          // Nóminas: un documento por semana (viernes a jueves) con todos los empleados
+  "bancos_cuentas",           // Bancos: cuentas bancarias (banco, nombre, saldo inicial, mapeo de columnas del estado de cuenta)
+  "bancos_movimientos",       // Bancos: un documento por cuenta y mes con los movimientos del estado de cuenta
+  "proveedores",              // Administración › Proveedores: nombre, días de crédito y número de cuenta
+  "cxc_clientes",             // Cuentas por cobrar: clientes (franquicias, sucursales propias, empleados…)
+  "ventas_almacen",           // Ventas de almacén: un documento por mes con las ventas importadas del reporte
+  "cxc_documentos",           // Cuentas por cobrar: un documento por mes de emisión con sus documentos y abonos
   "cotizaciones_almacen",     // Cotizaciones: solicitudes de compra con varias opciones (tiendas) para comparar precio
 ]);
 // Nóminas: mismo acceso que Tesorería (nivel alto y medio). El nivel medio puede capturar y
 // guardar borradores, pero no tocar una semana ya finalizada ni borrarla.
 const NOMINAS_COLECCIONES = new Set(["nominas_semanas"]);
+// Bancos: lo ven y capturan los niveles alto y medio. El nivel medio puede importar y clasificar movimientos, pero no borrar nada.
+const BANCOS_COLECCIONES = new Set(["bancos_cuentas", "bancos_movimientos", "cxc_clientes", "cxc_documentos", "proveedores", "ventas_almacen"]); // Bancos, Cuentas por cobrar y Proveedores comparten permisos
 // Personal "fuera de sucursal" (oficina, almacén…): se guarda en la misma lista de empleados con
 // esta "sucursal" fija, así nunca aparece en la captura de asistencia de ninguna sucursal.
 const SUCURSAL_FUERA = "Fuera de sucursal"; // nombre que se usó antes; se sigue reconociendo
@@ -171,6 +179,12 @@ function checkCollectionRole(req, res, next) {
       })
       .catch(() => res.status(500).json({ error: "Error del servidor" }));
     return;
+  }
+  if (BANCOS_COLECCIONES.has(req.params.name)) {
+    const u = req.user?.username;
+    if (req.user.role !== "admin" || !(DUENOS.has(u) || u === "jesus_segura")) return res.status(403).json({ error: "No tienes permiso para esto" });
+    if (req.method === "DELETE" && !DUENOS.has(u)) return res.status(403).json({ error: "No tienes permiso para esto" });
+    return next();
   }
   if (TESORERIA_COLECCIONES.has(req.params.name)) {
     const u = req.user?.username;
@@ -307,6 +321,21 @@ app.post("/api/admin/sesiones/:username/cerrar", requireAuth, requireSuperAdmin,
   res.json({ ok: true });
 }));
 
+// Bitácora de cambios: quién creó, editó o eliminó qué y cuándo. Solo dueños.
+app.get("/api/admin/bitacora", requireAuth, requireSuperAdmin, asyncRoute(async (req, res) => {
+  const { desde, hasta, usuario, q } = req.query;
+  const f = (v) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const { total, filas } = await listarBitacora({
+    desde: f(desde), hasta: f(hasta), usuario: typeof usuario === "string" && usuario ? usuario.slice(0, 100) : null,
+    q: typeof q === "string" && q.trim() ? q.trim().slice(0, 100) : null, limit: req.query.limit, offset: req.query.offset,
+  });
+  res.json({
+    total,
+    usuarios: await usuariosEnBitacora(),
+    filas: filas.map((r) => ({ id: r.id, ts: r.ts, usuario: r.usuario, rol: r.rol, accion: r.accion, modulo: ETIQUETA_COLECCION[r.coleccion] || (r.coleccion.startsWith("lista:") ? "Listas y catálogos" : r.coleccion), resumen: r.resumen })),
+  });
+}));
+
 // Sesión actual — sirve para refrescar (por ejemplo) las preferencias de
 // personalización guardadas en otro dispositivo, sin tener que volver a
 // iniciar sesión.
@@ -390,6 +419,72 @@ app.post("/api/asistencia/previa", requireAuth, asyncRoute(async (req, res) => {
 // sucursal.
 const COLECCIONES_GLOBALES = new Set(["productos_inventario"]);
 
+// ---- Bitácora de cambios (quién hizo qué y cuándo). Nunca debe tumbar una petición: si falla, solo se avisa en el log. ----
+const ETIQUETA_COLECCION = {
+  recepciones: "Cortes · Recepciones", conteos: "Cortes · Conteos", salidas: "Cortes · Entrega de efectivo", cuadres_auditoria: "Auditoría · Cuadres",
+  gastos_descuentos_sucursal: "Sucursal · Gastos y descuentos", productos_inventario: "Inventarios · Productos", conteos_diarios_inventario: "Inventarios · Conteos diarios",
+  asistencia_sucursal: "Nómina sucursales · Asistencia", entradas_inventario: "Inventarios · Entradas", ajustes_inventario: "Inventarios · Ajustes",
+  incidencias_conciliacion: "Control interno · Conciliación", incidencias_conteo: "Control interno · Conteo de Cortes",
+  tesoreria_capturas: "Tesorería · Capturas", tesoreria_saldo: "Tesorería · Saldo y folios", tesoreria_arqueos: "Tesorería · Arqueos",
+  nominas_semanas: "Nóminas · Semanas", bancos_cuentas: "Bancos · Cuentas", bancos_movimientos: "Bancos · Movimientos", proveedores: "Proveedores",
+  cxc_clientes: "Clientes", ventas_almacen: "Ventas de almacén", cxc_documentos: "Cuentas por cobrar · Documentos", cotizaciones_almacen: "Cotizaciones",
+};
+const IGNORAR_BITACORA = new Set(["borradores_conteo"]); // borradores que se guardan solos cada pocos segundos: harían ruido
+const IGNORAR_CAMPOS_BITACORA = new Set(["editadoPor", "editadoEn", "creadoEn", "creadoPor", "capturadoPor"]);
+const cortoBit = (v) => { const t = v == null || v === "" ? "vacío" : String(v); return t.length > 40 ? `${t.slice(0, 40)}…` : t; };
+function etiquetaItem(it) {
+  if (!it || typeof it !== "object") return "";
+  const partes = [];
+  for (const k of ["nombre", "cliente", "banco", "folio", "fecha", "mes", "sucursal", "id"]) {
+    if (it[k] != null && typeof it[k] !== "object" && String(it[k]).trim()) partes.push(String(it[k]).slice(0, 50));
+    if (partes.length >= 2) break;
+  }
+  return partes.join(" · ");
+}
+function difArregloBit(x, y) {
+  x = Array.isArray(x) ? x : []; y = Array.isArray(y) ? y : [];
+  const conId = (l) => l.every((e) => e && typeof e === "object" && e.id != null);
+  if (!conId(x) || !conId(y)) return `${x.length} → ${y.length} elementos`;
+  const mx = new Map(x.map((e) => [String(e.id), e])), my = new Map(y.map((e) => [String(e.id), e]));
+  let nuevos = 0, quitados = 0, modificados = 0; const sub = [];
+  for (const [id, e] of my) {
+    if (!mx.has(id)) nuevos++;
+    else if (JSON.stringify(mx.get(id)) !== JSON.stringify(e)) { modificados++; if (sub.length < 2) sub.push(...difItemsBit(mx.get(id), e).detalle.slice(0, 2)); }
+  }
+  for (const id of mx.keys()) if (!my.has(id)) quitados++;
+  const partes = [];
+  if (nuevos) partes.push(`+${nuevos}`);
+  if (quitados) partes.push(`−${quitados}`);
+  if (modificados) partes.push(`${modificados} modificado${modificados === 1 ? "" : "s"}${sub.length ? ` (${sub.join("; ")})` : ""}`);
+  return partes.join(", ");
+}
+function difItemsBit(a, b) {
+  const campos = [], detalle = [];
+  for (const k of new Set([...Object.keys(a || {}), ...Object.keys(b || {})])) {
+    if (IGNORAR_CAMPOS_BITACORA.has(k)) continue;
+    const x = a ? a[k] : undefined, y = b ? b[k] : undefined;
+    if (JSON.stringify(x) === JSON.stringify(y)) continue;
+    campos.push(k);
+    if (Array.isArray(x) || Array.isArray(y)) { const r = difArregloBit(x, y); if (r) detalle.push(`${k}: ${r}`); }
+    else if ((x == null || typeof x !== "object") && (y == null || typeof y !== "object")) detalle.push(`${k}: ${cortoBit(x)} → ${cortoBit(y)}`);
+  }
+  return { campos, detalle };
+}
+async function anotarCambio(req, accion, coleccion, itemId, viejo, nuevo, extra) {
+  try {
+    if (IGNORAR_BITACORA.has(coleccion)) return;
+    let resumen, cambios = null;
+    if (accion === "editar") {
+      const d = difItemsBit(viejo, nuevo);
+      if (!d.campos.length) return; // se guardó igual que estaba: no es un cambio
+      resumen = `${etiquetaItem(nuevo) || itemId}: ${d.detalle.length ? d.detalle.join("; ") : d.campos.join(", ")}`;
+      cambios = { campos: d.campos, detalle: d.detalle.slice(0, 8) };
+    } else if (accion === "crear") resumen = `Nuevo: ${etiquetaItem(nuevo) || itemId}`;
+    else resumen = `${extra || `Eliminó: ${etiquetaItem(viejo) || itemId}`}`;
+    await registrarBitacora({ usuario: req.user.username, rol: req.user.role, accion, coleccion, itemId, resumen, cambios });
+  } catch (e) { console.error("Bitácora:", e.message); }
+}
+
 app.get("/api/collections/:name", requireAuth, checkCollection, checkCollectionRole, asyncRoute(async (req, res) => {
   let items = await listCollection(req.params.name);
   // Un usuario de sucursal solo ve lo de SU sucursal, aunque en la base de
@@ -414,7 +509,9 @@ app.post("/api/collections/:name", requireAuth, checkCollection, checkCollection
       if (err) return res.status(400).json({ error: err });
     }
   }
+  const previo = IGNORAR_BITACORA.has(req.params.name) ? null : await getItem(req.params.name, item.id);
   await upsertItem(req.params.name, item.id, item);
+  await anotarCambio(req, previo ? "editar" : "crear", req.params.name, item.id, previo, item);
   res.status(201).json(item);
 }));
 
@@ -427,7 +524,9 @@ app.put("/api/collections/:name/:id", requireAuth, checkCollection, checkCollect
     item.sucursal = req.user.sucursal;
     item.capturadoPor = req.user.username;
   }
+  const previo = IGNORAR_BITACORA.has(req.params.name) ? null : await getItem(req.params.name, req.params.id);
   await upsertItem(req.params.name, req.params.id, item);
+  await anotarCambio(req, previo ? "editar" : "crear", req.params.name, req.params.id, previo, item);
   res.json(item);
 }));
 
@@ -444,7 +543,9 @@ app.delete("/api/collections/:name/:id", requireAuth, checkCollection, checkColl
     if (!AI_CLAVE_BORRAR) return res.status(500).json({ error: "El servidor no tiene configurada la contraseña de borrado (AI_CLAVE_BORRAR) — avísale a tu desarrollador." });
     if ((req.body || {}).clave !== AI_CLAVE_BORRAR) return res.status(403).json({ error: "Contraseña incorrecta" });
   }
+  const previo = IGNORAR_BITACORA.has(req.params.name) ? null : await getItem(req.params.name, req.params.id);
   await deleteItem(req.params.name, req.params.id);
+  await anotarCambio(req, "borrar", req.params.name, req.params.id, previo, null);
   res.status(204).end();
 }));
 
@@ -464,6 +565,7 @@ app.delete("/api/collections/:name/dia/:sucursal/:fecha", requireAuth, requireAd
   const items = await listCollection(req.params.name);
   const aBorrar = items.filter((it) => it.sucursal === req.params.sucursal && it.fecha === req.params.fecha);
   await Promise.all(aBorrar.map((it) => deleteItem(req.params.name, it.id)));
+  await anotarCambio(req, "borrar", req.params.name, `${req.params.sucursal}/${req.params.fecha}`, null, null, `Eliminó ${aBorrar.length} registro(s) de ${req.params.sucursal} del ${req.params.fecha}`);
   res.json({ borrados: aBorrar.length });
 }));
 
@@ -503,7 +605,19 @@ app.get("/api/lists/:name", requireAuth, checkList, checkListRole, asyncRoute(as
 
 app.put("/api/lists/:name", requireAuth, requireAdmin, checkList, asyncRoute(async (req, res) => {
   if (!Array.isArray(req.body)) return res.status(400).json({ error: "Se esperaba un arreglo" });
+  const antes = await getList(req.params.name);
   await setList(req.params.name, req.body);
+  try {
+    const a = Array.isArray(antes) ? antes : [], b = req.body;
+    if (JSON.stringify(a) !== JSON.stringify(b)) {
+      const prim = (l) => l.filter((v) => typeof v === "string");
+      const nuevos = prim(b).filter((v) => !prim(a).includes(v)), quitados = prim(a).filter((v) => !prim(b).includes(v));
+      const partes = [];
+      if (nuevos.length) partes.push(`agregó ${nuevos.slice(0, 5).join(", ")}${nuevos.length > 5 ? "…" : ""}`);
+      if (quitados.length) partes.push(`quitó ${quitados.slice(0, 5).join(", ")}${quitados.length > 5 ? "…" : ""}`);
+      await registrarBitacora({ usuario: req.user.username, rol: req.user.role, accion: "editar", coleccion: `lista:${req.params.name}`, itemId: req.params.name, resumen: `Lista ${req.params.name}: ${partes.join("; ") || `${a.length} → ${b.length} elementos`}` });
+    }
+  } catch (e) { console.error("Bitácora:", e.message); }
   res.json(req.body);
 }));
 
@@ -1147,6 +1261,7 @@ async function sembrarRecordatorioRespaldos() {
 }
 
 initDb()
+  .then(() => reconstruirBitacoraInicial().then((n) => n && console.log(`Bitácora: ${n} registros reconstruidos (últimos 30 días)`)).catch((e) => console.error("Bitácora:", e.message)))
   .then(() => separarResponsablesPorSucursal())
   .then(() => sembrarRecordatorioRespaldos())
   .then(() => migrarProductosInventarioAGlobal())

@@ -270,7 +270,7 @@ export default function TesoreriaAdmin() {
           <button onClick={guardarSaldo} disabled={saldo === undefined} style={btn(false, true)}>Guardar</button>
         </div>
         {saldo === null && <div style={{ fontSize: 11.5, color: C.muted, marginTop: 8 }}>Aún no se captura; Tesorería lo pedirá en la primera captura.</div>}
-        <div style={{ fontSize: 11.5, color: C.muted, marginTop: 8 }}>Con "Saldo al día" solo cuentan para el saldo las capturas de esa fecha en adelante (vacío = todas). Ojo: los folios ya guardados no se renumeran. Si ya hay capturas con folios mayores, la numeración sigue después del último; para volver a empezar usa "Reiniciar folios".</div>
+        
       </div>
 
       <div style={{ background: "#fff", border: `1px solid ${C.line}`, borderRadius: 12, padding: "12px 16px", marginBottom: 16 }}>

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import { X, Users, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { apiFetch, getUsername } from "./auth";
 
 // Quién está conectado ahora mismo. Solo lo abre el dueño de la plataforma
@@ -18,7 +17,7 @@ function horaLocal(iso) {
   try { return new Date(iso).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" }); } catch { return "—"; }
 }
 
-export default function UsuariosConectados({ onCerrar }) {
+export default function UsuariosConectados() {
   const [filas, setFilas] = useState(null);
   const [error, setError] = useState("");
   const [cerrando, setCerrando] = useState("");
@@ -60,20 +59,8 @@ export default function UsuariosConectados({ onCerrar }) {
   const th = { padding: "8px 10px", textAlign: "left", fontSize: 11, fontWeight: 700, color: "#55555F", textTransform: "uppercase", letterSpacing: "0.04em" };
   const td = { padding: "10px", fontSize: 13, borderTop: "1px solid #F0EEE8" };
 
-  // Se dibuja directo en <body> para que siempre quede centrado en lo que se ve de la pantalla,
-  // sin importar qué tan larga o ancha sea la página de atrás.
-  return createPortal(
-    <div onMouseDown={(e) => { if (e.target === e.currentTarget) onCerrar(); }} style={{ position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh", background: "rgba(0,0,0,.45)", zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: "'Plus Jakarta Sans', system-ui, sans-serif" }}>
-      <div style={{ background: "#fff", borderRadius: 14, width: 640, maxWidth: "94vw", maxHeight: "85vh", overflow: "auto", boxShadow: "0 20px 60px rgba(0,0,0,.3)" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "16px 20px", borderBottom: "1px solid #E6E3DB" }}>
-          <Users size={18} color="#0F6E66" />
-          <div style={{ flex: 1 }}>
-            <div style={{ fontWeight: 700, fontSize: 15, color: "#16161B" }}>Usuarios conectados</div>
-            <div style={{ fontSize: 11.5, color: "#8C8C97" }}>En vivo · se actualiza cada 10 segundos</div>
-          </div>
-          <button onClick={onCerrar} aria-label="Cerrar" style={{ border: "none", background: "transparent", cursor: "pointer", padding: 6, display: "flex" }}><X size={18} /></button>
-        </div>
-
+  // Solo el contenido: el marco (ventana y pestañas) lo pone UsuariosPanel.
+  return (
         <div style={{ padding: "6px 10px 16px" }}>
           {error && <div style={{ margin: "10px", fontSize: 12.5, color: "#D6453F", background: "#FBE7E5", borderRadius: 8, padding: "8px 10px" }}>{error}</div>}
           {!filas && !error && <div style={{ padding: 24, textAlign: "center", fontSize: 13, color: "#8C8C97" }}>Cargando…</div>}
@@ -106,8 +93,5 @@ export default function UsuariosConectados({ onCerrar }) {
             </table>
           )}
         </div>
-      </div>
-    </div>,
-    document.body
   );
 }

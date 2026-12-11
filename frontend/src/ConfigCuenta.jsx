@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { Truck, UserPlus, ClipboardList, Landmark, ListTree, Smartphone } from "lucide-react";
+import { Truck, UserPlus, ClipboardList, Landmark, ListTree, Smartphone, Users, Package } from "lucide-react";
 import Checador from "./Checador.jsx";
 import { getUsername, getRole } from "./auth";
 import RutaCortesModal from "./RutaCortesModal.jsx";
 import AsistenciaAdmin from "./AsistenciaAdmin.jsx";
 import TesoreriaAdmin from "./TesoreriaAdmin.jsx";
 import CategoriasTesoreria from "./CategoriasTesoreria.jsx";
+import ClientesAdmin from "./ClientesAdmin.jsx";
+import ProveedoresAdmin from "./ProveedoresAdmin.jsx";
 
 // Pantalla "Configuración de cuenta" (se abre desde el menú de Cuenta). Para todos los
 // usuarios; dos columnas: en la primera van las opciones que le tocan a cada quien.
@@ -27,6 +29,8 @@ export function opcionesConfig() {
   }
   if (DUENOS.has(u)) out.push({ key: "tesoreria", titulo: "Tesorería", desc: "Responsables de la captura, saldo inicial, y editar o eliminar capturas", Icono: Landmark });
   if (RUTA_CORTES_USUARIOS.has(u)) out.push({ key: "categorias", titulo: "Categorías de Tesorería", desc: "Opciones de Área general, Centro de costo, Categoría y Responsable para capturar", Icono: ListTree });
+  if (RUTA_CORTES_USUARIOS.has(u)) out.push({ key: "clientes", titulo: "Clientes", desc: "Clientes de Cuentas por cobrar: días de crédito y cuenta bancaria", Icono: Users });
+  if (RUTA_CORTES_USUARIOS.has(u)) out.push({ key: "proveedores", titulo: "Proveedores", desc: "Nombre, días de crédito y número de cuenta", Icono: Package });
   return out;
 }
 
@@ -38,12 +42,30 @@ export default function ConfigCuentaContenido({ onAbrirHorarios, extra = null })
   const [verTesoreria, setVerTesoreria] = useState(false);
   const [verCategorias, setVerCategorias] = useState(false);
   const [verChecador, setVerChecador] = useState(false);
-  const abrir = (k) => { if (k === "checador") setVerChecador(true); else if (k === "ruta") setVerRuta(true); else if (k === "horarios") onAbrirHorarios && onAbrirHorarios(); else if (k === "asistencia") setVerAsistencia(true); else if (k === "tesoreria") setVerTesoreria(true); else if (k === "categorias") setVerCategorias(true); };
+  const [verClientes, setVerClientes] = useState(false);
+  const [verProveedores, setVerProveedores] = useState(false);
+  const abrir = (k) => { if (k === "checador") setVerChecador(true); else if (k === "ruta") setVerRuta(true); else if (k === "horarios") onAbrirHorarios && onAbrirHorarios(); else if (k === "asistencia") setVerAsistencia(true); else if (k === "tesoreria") setVerTesoreria(true); else if (k === "categorias") setVerCategorias(true); else if (k === "clientes") setVerClientes(true); else if (k === "proveedores") setVerProveedores(true); };
   if (verChecador) {
     return (
       <div>
         <button onClick={() => setVerChecador(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
         <Checador />
+      </div>
+    );
+  }
+  if (verProveedores) {
+    return (
+      <div>
+        <button onClick={() => setVerProveedores(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
+        <ProveedoresAdmin />
+      </div>
+    );
+  }
+  if (verClientes) {
+    return (
+      <div>
+        <button onClick={() => setVerClientes(false)} style={{ background: "none", border: "none", color: C.brand, fontSize: 12.5, fontWeight: 600, cursor: "pointer", padding: 0, marginBottom: 12 }}>‹ Administración</button>
+        <ClientesAdmin />
       </div>
     );
   }

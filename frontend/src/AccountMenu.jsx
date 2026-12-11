@@ -3,9 +3,9 @@ import { ChevronDown, Sparkles, Settings, LogOut, Users } from "lucide-react";
 import { nombreParaSaludo, getUsername } from "./auth";
 import PersonalizarCuenta from "./PersonalizarCuenta.jsx";
 import Recordatorios from "./Recordatorios.jsx";
-import UsuariosConectados from "./UsuariosConectados.jsx";
+import UsuariosPanel from "./UsuariosPanel.jsx";
 
-// Solo esta cuenta ve la opción "Usuarios conectados" (el servidor además
+// Solo esta cuenta ve la opción "Usuarios" (el servidor además
 // rechaza a cualquier otra con 403, aunque alguien intentara llamarla).
 const DUENOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos"]);
 // Quienes pueden asignar los días en que se recogen los cortes de cada sucursal.
@@ -75,7 +75,7 @@ export default function AccountMenu({ onCerrarSesion }) {
                 onClick={() => { setVerConectados(true); setAbierto(false); }}
                 style={itemStyle}
               >
-                <Users size={15} color="#0F6E66" /> Usuarios conectados
+                <Users size={15} color="#0F6E66" /> Usuarios
               </button>
             )}
 
@@ -94,7 +94,7 @@ export default function AccountMenu({ onCerrarSesion }) {
       </div>
 
       {personalizando && <PersonalizarCuenta onCerrar={() => setPersonalizando(false)} />}
-      {esDueno && verConectados && <UsuariosConectados onCerrar={() => setVerConectados(false)} />}
+      {esDueno && verConectados && <UsuariosPanel onCerrar={() => setVerConectados(false)} />}
     </div>
   );
 }

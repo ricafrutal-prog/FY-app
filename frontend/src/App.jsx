@@ -15,6 +15,9 @@ import VentasSucursales from "./VentasSucursales.jsx";
 import MontoInput, { formatoMonto } from "./MontoInput.jsx";
 import { jornadaNeta, DIAS_NOMINA, SUCURSAL_FUERA, AREAS_PERSONAL, esAreaFuera, ordenGrupo, CONCEPTOS_NOMINA, etiquetaSemana, idSemana, semanasRecientes, ultimaSemanaCompleta, calcularFila, filaDeEmpleado, claveFila, totalNomina, autocompletarHoras, DIAS_GETDAY_NOMINA, DIAS_SEMANA_LMD, DIAS_LABORALES_DEFECTO, diasLaborales, textoDias } from "./nominaUtil";
 import { colorVisible, useModoOscuro } from "./coloresEstado";
+import VentasAlmacen from "./VentasAlmacen";
+import { adivinarMapeo, mapeoAuto, filasAMovimientos, separarNuevos, mesDe, idDocMes, saldoCuenta, ultimoSaldoBanco, totalesMov } from "./bancosUtil";
+import { TIPOS_CXC, FORMAS_PAGO, calcDoc, resumenPorCliente, antiguedadCxc, totalesCxc, siguienteOC, primerDiaMes, ultimoDiaMes, mesAnteriorDe, regaliaDe, ventaDelMes, cobroGenerado, sincronizarVentasAlmacen, asignarAntiguosPrimero, subconjuntoExacto } from "./cxcUtil";
 import { registrarArqueo } from "./arqueoCompartido";
 import { SALDO_ID, movimientoVacio, tesNum, limpiarMonto, soloDigitos, movimientoValido, totalesDe, saldoActual, columnasMovimientos, saldoAntesDe, saldosCorridos, movimientoDeEntrega, diferenciaEntrega, diasDesde, etiquetaEntrega, camposLigados, esLigado, gastosPorComprobar, movimientoGastoPorComprobar, movimientoCierreGC, ultimosFolios, foliosDeRenglones, tipoMovimiento } from "./tesoreriaUtil";
 import { useSidebarOculta, PanelCabecera, BotonMostrarBarra } from "./SidebarToggle.jsx";
@@ -531,18 +534,23 @@ const DEPTOS = [
   { key: "marketing", nombre: "Marketing", iconName: "Megaphone", metricas: [["Campañas activas", "4"], ["Alcance del mes", "68 mil"]] },
   { key: "atencion_cliente", nombre: "Atención al Cliente", iconName: "Headphones", metricas: [["Casos abiertos", "18"], ["Satisfacción", "4.5 / 5"]] },
   { key: "auditoria", nombre: "Auditoría Presencial", iconName: "ClipboardCheck", metricas: [["Auditorías del mes", "42"], ["Cumplimiento promedio", "87%"]] },
-  { key: "auditoria_interna", nombre: "Cortes", iconName: "ShieldCheck" },
+  { key: "auditoria_interna", nombre: "Cortes", iconName: "ShieldCheck", grupo: "control" },
   { key: "nomina_sucursales", nombre: "Registro asistencia sucursales", iconName: "Wallet", activo: true },
   { key: "control_interno", nombre: "Control interno", iconName: "ShieldAlert", activo: true, soloUsuarios: true },
-  { key: "tesoreria", nombre: "Tesorería", iconName: "Landmark", activo: true, soloUsuarios: true },
-  { key: "nominas", nombre: "Nóminas", iconName: "Banknote", activo: true, soloUsuarios: true },
-  { key: "cotizaciones", nombre: "Cotizaciones", iconName: "ShoppingCart", activo: true, soloUsuarios: true },
+  { key: "tesoreria", nombre: "Tesorería", iconName: "Landmark", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "bancos", nombre: "Bancos", iconName: "CreditCard", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "ventas_almacen", nombre: "Ventas de almacén", iconName: "Warehouse", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "cuentas_cobrar", nombre: "Cuentas por cobrar", iconName: "HandCoins", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "nominas", nombre: "Nóminas", iconName: "Banknote", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "cotizaciones", nombre: "Cotizaciones", iconName: "ShoppingCart", activo: true, soloUsuarios: true, grupo: "control" },
 ];
 // "soloUsuarios": el departamento solo aparece para las cuentas de CONC_USUARIOS.
 // Cuentas de nivel bajo que solo ven Gestión › Nóminas (nada más).
 const SOLO_NOMINAS = new Set(["bancos_alma"]);
 const soloNominas = () => SOLO_NOMINAS.has(getUsername());
 const puedeNominas = () => CONC_USUARIOS.has(getUsername()) || soloNominas();
+// Módulo "Control financiero": estos departamentos salieron de Gestión.
+const CONTROL_KEYS = ["auditoria_interna", "tesoreria", "bancos", "ventas_almacen", "cuentas_cobrar", "nominas", "cotizaciones"];
 const deptoVisible = (d) => (soloNominas() ? d.key === "nominas" : !d.soloUsuarios || CONC_USUARIOS.has(getUsername()));
 
 /* Roles con acceso limitado dentro de Gestión. Lo que no les toca se ve apagado y no
@@ -679,13 +687,16 @@ export default function App({ onCerrarSesion }) {
   const [sucSel, setSucSel] = useState(null);
   const permisos = permisosRol();
   const restringidoInv = !!permisos;
-  const [depto, setDepto] = useState(permisos ? permisos.inicial : "inicio");
-  const [modo, setModo] = useState("gestion");
+  const iniciaEnControl = !!permisos && CONTROL_KEYS.includes(permisos.inicial); // p. ej. el auditor empieza en Cortes, que ahora vive en Control financiero
+  const [depto, setDepto] = useState(permisos && !iniciaEnControl ? permisos.inicial : "inicio");
+  const [modo, setModo] = useState(iniciaEnControl ? "control" : "gestion");
+  const [deptoCtl, setDeptoCtl] = useState(() => (iniciaEnControl ? permisos.inicial : permisos ? CONTROL_KEYS.find((k) => permisos.deptos.has(k)) : null) || "auditoria_interna"); // departamento abierto dentro de Control financiero
+  const dp = modo === "control" ? deptoCtl : depto; // departamento que se ve en pantalla
   // "Horarios del personal" se abre desde Cuenta › Configuración de cuenta (solo RR. HH. y el dueño).
   const [verHorarios, setVerHorarios] = useState(false);
   // "Configuración de cuenta" (Cuenta › Configuración de cuenta): pantalla de dos columnas para todos.
   const [verConfig, setVerConfig] = useState(false);
-  useEffect(() => { setVerConfig(false); setVerHorarios(false); }, [modo, depto]); // al cambiar de sección se sale de Configuración
+  useEffect(() => { setVerConfig(false); setVerHorarios(false); }, [modo, depto, deptoCtl]); // al cambiar de sección se sale de Configuración
   useEffect(() => {
     const abrir = () => { setVerHorarios(false); setVerConfig(true); };
     window.addEventListener("fy-abrir-config", abrir);
@@ -693,8 +704,8 @@ export default function App({ onCerrarSesion }) {
   }, []);
   // Un rol restringido no puede cambiar a un departamento o modo que no le toca,
   // aunque algún botón del programa lo intentara.
-  const irADepto = (k) => { if (permisos && !permisos.deptos.has(k)) return; setDepto(k); };
-  const irAModo = (k) => { if (restringidoInv && k !== "gestion" && k !== "pendientes" && k !== "procesos" && k !== "checador") return; setModo(k); };
+  const irADepto = (k) => { if (permisos && !permisos.deptos.has(k)) return; if (CONTROL_KEYS.includes(k)) setDeptoCtl(k); else setDepto(k); };
+  const irAModo = (k) => { if (restringidoInv && k !== "gestion" && k !== "pendientes" && k !== "procesos" && k !== "control") return; setModo(k); };
   const [cuadro, setCuadro] = useState(CUADRO_SEED);
   const [inv, setInv] = useState(INV_SEED);
   const [invMes, setInvMes] = useState(INVMES_SEED);
@@ -841,24 +852,27 @@ export default function App({ onCerrarSesion }) {
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <NavRail modo={modo} setModo={irAModo} soloGestion={restringidoInv} />
       {verHorarios ? <HorariosPersonal onCerrarSesion={onCerrarSesion} onVolver={() => { setVerHorarios(false); setVerConfig(true); }} /> : verConfig ? <ConfigCuentaPantalla onCerrarSesion={onCerrarSesion} onVolver={() => setVerConfig(false)} onAbrirHorarios={() => { setVerConfig(false); setVerHorarios(true); }} /> : modo === "tareas" ? <Tareas onCerrarSesion={onCerrarSesion} /> : modo === "finanzas" ? <Finanzas cuadro={cuadro} inv={inv} invMes={invMes} onCerrarSesion={onCerrarSesion} /> : modo === "personal" && CONC_USUARIOS.has(getUsername()) ? <Personal onCerrarSesion={onCerrarSesion} /> : modo === "pendientes" ? <PendientesPantalla onCerrarSesion={onCerrarSesion} onIrAProcesos={() => irAModo("procesos")} /> : modo === "procesos" ? <ProcesosPantalla onCerrarSesion={onCerrarSesion} /> : modo === "checador" ? <ChecadorPantalla onCerrarSesion={onCerrarSesion} /> : (<>
-      <Sidebar depto={depto} onPick={irADepto} permitidos={permisos ? permisos.deptos : null} />
+      <Sidebar depto={dp} grupo={modo === "control" ? "control" : null} onPick={irADepto} permitidos={permisos ? permisos.deptos : null} />
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-      {depto === "inicio" && <Inicio onEnter={(k) => irADepto(k)} mtto={mttoResumen} onCerrarSesion={onCerrarSesion} />}
-      {depto === "ventas_sucursales" && CONC_USUARIOS.has(getUsername()) && <VentasSucursalesPantalla onCerrarSesion={onCerrarSesion} />}
-      {depto === "franquicias" && <Franquicias onCerrarSesion={onCerrarSesion} />}
-      {depto === "capital_humano" && <CapitalHumano cuadro={cuadro} setCuadro={setCuadro} onCerrarSesion={onCerrarSesion} />}
-      {depto === "sucursales_propias" && <SucursalesPropias onCerrarSesion={onCerrarSesion} />}
-      {depto === "inventarios" && <Inventarios inv={inv} setInv={setInv} invMes={invMes} setInvMes={setInvMes} onCerrarSesion={onCerrarSesion} />}
-      {depto === "video_vigilancia" && <AuditoriasRemotas onCerrarSesion={onCerrarSesion} />}
-      {depto === "remodelaciones" && <Remodelaciones onCerrarSesion={onCerrarSesion} />}
-      {depto === "auditoria_interna" && <AuditoriaInterna onCerrarSesion={onCerrarSesion} />}
-      {depto === "nomina_sucursales" && <NominaSucursales onCerrarSesion={onCerrarSesion} />}
-      {depto === "control_interno" && CONC_USUARIOS.has(getUsername()) && <ControlInterno onCerrarSesion={onCerrarSesion} />}
-      {depto === "tesoreria" && CONC_USUARIOS.has(getUsername()) && <Tesoreria onCerrarSesion={onCerrarSesion} />}
-      {depto === "nominas" && puedeNominas() && <Nominas onCerrarSesion={onCerrarSesion} />}
-      {depto === "cotizaciones" && CONC_USUARIOS.has(getUsername()) && <CotizacionesPantalla onCerrarSesion={onCerrarSesion} />}
-      {depto !== "nominas" && depto !== "cotizaciones" && depto !== "tesoreria" && depto !== "control_interno" && depto !== "inicio" && depto !== "ventas_sucursales" && depto !== "mantenimiento" && depto !== "franquicias" && depto !== "capital_humano" && depto !== "sucursales_propias" && depto !== "inventarios" && depto !== "video_vigilancia" && depto !== "remodelaciones" && depto !== "auditoria_interna" && depto !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === depto)} onCerrarSesion={onCerrarSesion} />}
-      {depto === "mantenimiento" && (<>
+      {dp === "inicio" && <Inicio onEnter={(k) => irADepto(k)} mtto={mttoResumen} onCerrarSesion={onCerrarSesion} />}
+      {dp === "ventas_sucursales" && CONC_USUARIOS.has(getUsername()) && <VentasSucursalesPantalla onCerrarSesion={onCerrarSesion} />}
+      {dp === "franquicias" && <Franquicias onCerrarSesion={onCerrarSesion} />}
+      {dp === "capital_humano" && <CapitalHumano cuadro={cuadro} setCuadro={setCuadro} onCerrarSesion={onCerrarSesion} />}
+      {dp === "sucursales_propias" && <SucursalesPropias onCerrarSesion={onCerrarSesion} />}
+      {dp === "inventarios" && <Inventarios inv={inv} setInv={setInv} invMes={invMes} setInvMes={setInvMes} onCerrarSesion={onCerrarSesion} />}
+      {dp === "video_vigilancia" && <AuditoriasRemotas onCerrarSesion={onCerrarSesion} />}
+      {dp === "remodelaciones" && <Remodelaciones onCerrarSesion={onCerrarSesion} />}
+      {dp === "auditoria_interna" && <AuditoriaInterna onCerrarSesion={onCerrarSesion} />}
+      {dp === "nomina_sucursales" && <NominaSucursales onCerrarSesion={onCerrarSesion} />}
+      {dp === "control_interno" && CONC_USUARIOS.has(getUsername()) && <ControlInterno onCerrarSesion={onCerrarSesion} />}
+      {dp === "tesoreria" && CONC_USUARIOS.has(getUsername()) && <Tesoreria onCerrarSesion={onCerrarSesion} />}
+      {dp === "bancos" && CONC_USUARIOS.has(getUsername()) && <BancosPantalla onCerrarSesion={onCerrarSesion} />}
+      {dp === "ventas_almacen" && CONC_USUARIOS.has(getUsername()) && <VentasAlmacen onCerrarSesion={onCerrarSesion} AccountMenu={AccountMenu} sx={sx} T={T} />}
+      {dp === "cuentas_cobrar" && CONC_USUARIOS.has(getUsername()) && <CuentasCobrarPantalla onCerrarSesion={onCerrarSesion} />}
+      {dp === "nominas" && puedeNominas() && <Nominas onCerrarSesion={onCerrarSesion} />}
+      {dp === "cotizaciones" && CONC_USUARIOS.has(getUsername()) && <CotizacionesPantalla onCerrarSesion={onCerrarSesion} />}
+      {dp !== "nominas" && dp !== "cotizaciones" && dp !== "cuentas_cobrar" && dp !== "ventas_almacen" && dp !== "bancos" && dp !== "tesoreria" && dp !== "control_interno" && dp !== "inicio" && dp !== "ventas_sucursales" && dp !== "mantenimiento" && dp !== "franquicias" && dp !== "capital_humano" && dp !== "sucursales_propias" && dp !== "inventarios" && dp !== "video_vigilancia" && dp !== "remodelaciones" && dp !== "auditoria_interna" && dp !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === dp)} onCerrarSesion={onCerrarSesion} />}
+      {dp === "mantenimiento" && (<>
 
       {/* barra superior */}
       <header style={sx.header} className="noprint">
@@ -969,7 +983,7 @@ export default function App({ onCerrarSesion }) {
 /* ---------------- BARRA DE MODOS (Gestión / Tareas) ---------------- */
 function NavRail({ modo, setModo, soloGestion }) {
   const [oculta, setOculta] = useSidebarOculta();
-  const items = soloNominas() ? [["checador", "Checador", "Clock"], ["gestion", "Gestión", "LayoutGrid"], ["pendientes", "Pendientes", "StickyNote"], ["procesos", "Procesos", "ClipboardCheck"]] : [["checador", "Checador", "Clock"], ["gestion", "Gestión", "LayoutGrid"], ["tareas", "Tareas y Reportes", "ListChecks"], ["finanzas", "Finanzas", "TrendingUp"], ...(CONC_USUARIOS.has(getUsername()) ? [["personal", "Personal", "User"]] : []), ["pendientes", "Pendientes", "StickyNote"], ["procesos", "Procesos", "ClipboardCheck"]];
+  const items = soloNominas() ? [["control", "Control financiero", "Landmark"], ["pendientes", "Pendientes", "StickyNote"], ["procesos", "Procesos", "ClipboardCheck"]] : [["gestion", "Gestión", "LayoutGrid"], ...(CONC_USUARIOS.has(getUsername()) || (permisosRol() && CONTROL_KEYS.some((k) => permisosRol().deptos.has(k))) ? [["control", "Control financiero", "Landmark"]] : []), ["tareas", "Tareas y Reportes", "ListChecks"], ["finanzas", "Finanzas", "TrendingUp"], ...(CONC_USUARIOS.has(getUsername()) ? [["personal", "Personal", "User"]] : []), ["pendientes", "Pendientes", "StickyNote"], ["procesos", "Procesos", "ClipboardCheck"]];
   return (
     <div className="noprint" style={{ width: 66, flexShrink: 0, background: "#0d0d12", display: "flex", flexDirection: "column", alignItems: "center", padding: "16px 0", gap: 6, position: "sticky", top: 0, height: "100vh", boxSizing: "border-box" }}>
       <div style={{ width: 44, height: 44, borderRadius: 14, background: T.brand, display: "flex", alignItems: "center", justifyContent: "center", marginBottom: 12, flexShrink: 0 }}>
@@ -977,9 +991,9 @@ function NavRail({ modo, setModo, soloGestion }) {
       </div>
       {oculta && <BotonMostrarBarra onMostrar={() => setOculta(false)} />}
       {items.map(([k, label, icon]) => (
-        <button key={k} onClick={() => setModo(k)} tabIndex={soloGestion && k !== "gestion" && k !== "pendientes" && k !== "procesos" && k !== "checador" ? -1 : 0} className="deptobtn" style={{ width: 54, padding: "10px 0", borderRadius: 11, border: "none", cursor: "pointer", ...(soloGestion && k !== "gestion" && k !== "pendientes" && k !== "procesos" && k !== "checador" ? ESTILO_APAGADO : {}), background: modo === k ? T.brand : "transparent", color: modo === k ? "#fff" : "rgba(255,255,255,.6)", display: "flex", flexDirection: "column", alignItems: "center", gap: 5, fontFamily: "inherit" }}>
+        <button key={k} onClick={() => setModo(k)} tabIndex={soloGestion && k !== "gestion" && k !== "pendientes" && k !== "procesos" && k !== "control" ? -1 : 0} className="deptobtn" style={{ width: 54, padding: "10px 0", borderRadius: 11, border: "none", cursor: "pointer", ...(soloGestion && k !== "gestion" && k !== "pendientes" && k !== "procesos" && k !== "control" ? ESTILO_APAGADO : {}), background: modo === k ? T.brand : "transparent", color: modo === k ? "#fff" : "rgba(255,255,255,.6)", display: "flex", flexDirection: "column", alignItems: "center", gap: 5, fontFamily: "inherit" }}>
           <Ico name={icon} size={20} />
-          <span style={{ fontSize: 9.5, fontWeight: 600 }}>{label}</span>
+          <span style={{ fontSize: 9.5, fontWeight: 600, lineHeight: 1.15, textAlign: "center" }}>{label}</span>
         </button>
       ))}
     </div>
@@ -2348,14 +2362,14 @@ function FinNoAplica({ que }) {
 }
 
 /* ---------------- BARRA LATERAL DE DEPARTAMENTOS ---------------- */
-function Sidebar({ depto, onPick, permitidos }) {
+function Sidebar({ depto, onPick, permitidos, grupo }) {
   const [oculta, setOculta] = useSidebarOculta();
   if (oculta) return null;
   return (
     <aside className="noprint" style={sx.sidebar}>
-      <PanelCabecera titulo="Gestión" onOcultar={() => setOculta(true)} />
+      <PanelCabecera titulo={grupo === "control" ? "Control financiero" : "Gestión"} onOcultar={() => setOculta(true)} />
       <div style={{ display: "grid", gap: 3 }}>
-        {DEPTOS.filter(deptoVisible).map((d) => {
+        {DEPTOS.filter((d) => deptoVisible(d) && (grupo === "control" ? d.grupo === "control" : d.grupo !== "control")).map((d) => {
           const active = depto === d.key;
           const bg = active ? T.brand : d.home ? "rgba(255,255,255,.07)" : "transparent";
           const col = active ? "#fff" : d.home ? "#fff" : "rgba(255,255,255,.62)";
@@ -2402,7 +2416,7 @@ function Inicio({ onEnter, mtto, onCerrarSesion }) {
       </div>
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 12, marginTop: 24 }}>
-        {DEPTOS.filter((d) => d.key !== "inicio" && deptoVisible(d)).map((d) => {
+        {DEPTOS.filter((d) => d.key !== "inicio" && d.grupo !== "control" && deptoVisible(d)).map((d) => {
           const real = !!metricasReales[d.key];
           const metricas = real ? metricasReales[d.key] : (d.metricas || []);
           return (
@@ -5172,7 +5186,7 @@ const aiCuentaHaciaSaldo = (c) => c.estado === "finalizado" || c.estado === "rev
 const aiTotalTeoricoConteo = (c) => c.bloques.reduce((s, b) => s + aiTotalConteo(b.cantidades), 0);
 const aiDiferenciaConteo = (c) => Math.round((aiTotalConteo(c.consolidado) + (Number(c.salidaCentavos) || 0) - aiTotalTeoricoConteo(c)) * 100) / 100;
 
-function AISaldoEfectivo({ conteos, salidas, onSalir }) {
+function AISaldoEfectivo({ conteos, salidas, sucursales = [], onSalir }) {
   const contado = conteos.filter(aiCuentaHaciaSaldo).reduce((s, c) => s + aiTotalConteo(c.consolidado), 0);
   const entregado = salidas.reduce((s, x) => s + (Number(x.monto) || 0), 0);
   const disponible = Math.round((contado - entregado) * 100) / 100;
@@ -5199,7 +5213,7 @@ function AISaldoEfectivo({ conteos, salidas, onSalir }) {
     return out.sort((a, b) => b.fecha.localeCompare(a.fecha));
   }, [conteos]);
 
-  const sucursalesConDatos = [...new Set(lineas.map((l) => l.sucursal))].sort();
+  const sucursalesConDatos = [...new Set([...sucursales, ...lineas.map((l) => l.sucursal)])].sort();
 
   const [personalizado, setPersonalizado] = useState(false);
   const [desde, setDesde] = useState("");
@@ -5460,7 +5474,10 @@ function AIModalSucursales({ sucursalesAI, setSucursalesAI, onCerrar }) {
     if (n && !sucursalesAI.includes(n)) setSucursalesAI((p) => [...p, n]);
     setNueva("");
   };
-  const quitar = (s) => setSucursalesAI((p) => p.filter((x) => x !== s));
+  const quitar = (s) => {
+    if (!window.confirm(`¿Seguro que quieres quitar la sucursal "${s}"?\n\nYa no aparecerá como sucursal en Cortes (recepción, conteo, auditoría, historial y saldo). Todo su historial ya capturado se conserva.`)) return;
+    setSucursalesAI((p) => p.filter((x) => x !== s));
+  };
 
   return (
     <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,20,.45)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 200 }} onClick={onCerrar}>
@@ -5862,6 +5879,25 @@ function AIModalProductosInventario({ productosInventario, setProductosInventari
    cuenta (ver ConfigCuentaPantalla). Se muestran solo a quien antes veía esa configuración. */
 const puedeConfigCortes = () => getRole() === "admin" && !USUARIOS_SIN_CONFIG_CORTES.has(getUsername()) && !soloNominas();
 
+// Quien no ve el resto de las opciones de Cortes (USUARIOS_SIN_CONFIG_CORTES) sí puede agregar y quitar sucursales.
+const puedeSoloSucursalesCortes = () => getRole() === "admin" && USUARIOS_SIN_CONFIG_CORTES.has(getUsername()) && !soloNominas();
+function ConfigSucursalesSolo() {
+  const [sucursalesAI, setSucursalesAI] = usePersistedList("sucursalesAI", [...SUCURSALES]);
+  const [abierto, setAbierto] = useState(false);
+  return (
+    <>
+      <button onClick={() => setAbierto(true)} style={{ display: "flex", alignItems: "center", gap: 12, width: "100%", textAlign: "left", background: "#fff", border: `1px solid ${T.line}`, borderRadius: 12, padding: "14px 16px", cursor: "pointer", fontFamily: "inherit" }}>
+        <Ico name="Store" size={20} color={T.brand} />
+        <div>
+          <div style={{ fontSize: 13.5, fontWeight: 700, color: T.ink }}>Sucursales</div>
+          <div style={{ fontSize: 11.5, color: T.muted, marginTop: 2 }}>Agregar o eliminar sucursales (se aplica a todo Cortes)</div>
+        </div>
+      </button>
+      {abierto && <AIModalSucursales sucursalesAI={sucursalesAI} setSucursalesAI={setSucursalesAI} onCerrar={() => setAbierto(false)} />}
+    </>
+  );
+}
+
 function ConfigCortesOpciones() {
   const [sucursalesAI, setSucursalesAI] = usePersistedList("sucursalesAI", [...SUCURSALES]);
   const [terminacionesAI, setTerminacionesAI] = usePersistedList("terminacionesAI", AI_TERMINACIONES_DEFAULT);
@@ -5870,7 +5906,7 @@ function ConfigCortesOpciones() {
   const [productosInventario, setProductosInventario, productosListos] = usePersistedCollection("productos_inventario");
   const [abierto, setAbierto] = useState(null); // sucursales | terminales | gastos | inventarios | productos
   const opciones = [
-    { key: "sucursales", titulo: "Sucursales", desc: "Agregar o eliminar sucursales (Recepción y Conteo de Cortes)", icono: "Store", listo: true },
+    { key: "sucursales", titulo: "Sucursales", desc: "Agregar o eliminar sucursales (se aplica a todo Cortes)", icono: "Store", listo: true },
     { key: "terminales", titulo: "Terminales bancarias", desc: "Para identificar sucursales en el reporte del banco (Auditoría)", icono: "CreditCard", listo: true },
     { key: "gastos", titulo: "Gastos y Descuentos", desc: "Lo capturado por sucursal en Cortes · eliminar por día completo", icono: "Receipt", listo: cortesListos },
     { key: "inventarios", titulo: "Inventarios (capturas)", desc: "Lo capturado por sucursal en Inventarios · eliminar por día completo", icono: "ClipboardList", listo: inventariosListos },
@@ -6722,7 +6758,7 @@ function AuditoriaInterna({ onCerrarSesion }) {
         {datosListos && panel === "recepcion" && <AIRecepcion recepciones={recepciones} setRecepciones={setRecepciones} onSalir={() => setPanel(null)} sucursales={sucursalesAI} />}
         {datosListos && panel === "conteo" && <AIConteo recepciones={recepciones} setRecepciones={setRecepciones} conteos={conteos} setConteos={setConteos} borradores={borradoresConteo} setBorradores={setBorradoresConteo} onSalir={() => setPanel(null)} sucursales={sucursalesAI} />}
         {datosListos && panel === "v1" && <AICierreSemanal recepciones={recepciones} sucursales={sucursalesAI} onSalir={() => setPanel(null)} />}
-        {datosListos && panel === "v3" && <AISaldoEfectivo conteos={conteos} salidas={salidas} onSalir={() => setPanel(null)} />}
+        {datosListos && panel === "v3" && <AISaldoEfectivo conteos={conteos} salidas={salidas} sucursales={sucursalesAI} onSalir={() => setPanel(null)} />}
         {datosListos && panel === "salidas" && <AISalidas salidas={salidas} setSalidas={setSalidas} conteos={conteos} onSalir={() => setPanel(null)} />}
         {datosListos && panel === "auditoria" && <AIAuditoria cuadres={cuadresAuditoria} setCuadres={setCuadresAuditoria} conteos={conteos} sucursales={sucursalesAI} terminacionesAI={terminacionesAI} onSalir={() => setPanel(null)} />}
       </main>
@@ -8681,7 +8717,7 @@ function ConfigCuentaPantalla({ onCerrarSesion, onVolver, onAbrirHorarios }) {
       </header>
       <main style={sx.main}>
         <button onClick={onVolver} style={sx.back}>‹ Volver</button>
-        <ConfigCuentaContenido onAbrirHorarios={onAbrirHorarios} extra={puedeConfigCortes() ? <ConfigCortesOpciones /> : null} />
+        <ConfigCuentaContenido onAbrirHorarios={onAbrirHorarios} extra={puedeConfigCortes() ? <ConfigCortesOpciones /> : puedeSoloSucursalesCortes() ? <ConfigSucursalesSolo /> : null} />
       </main>
     </div>
   );
@@ -14904,6 +14940,10 @@ function AlmVacio({ titulo, children }) {
    Cada renglón es una opción distinta (no se suman entre sí); el importe es cantidad × P.U.
    Los precios son vigentes 7 días a partir de la fecha cotizada. */
 // El estado de una cotización es siempre "Pendiente de autorización": no se cambia desde aquí.
+// La ventana del formulario se dibuja fuera del contenedor de la app (createPortal) para que siempre
+// quede centrada en la pantalla; en modo oscuro y en densidad compacta se le aplica lo mismo que al resto.
+const cotFiltroOscuro = () => (document.documentElement.classList.contains("fy-dark") ? "invert(1) hue-rotate(180deg) contrast(0.85)" : undefined);
+const cotZoomCompacto = () => (document.documentElement.classList.contains("fy-compacta") ? 0.9 : undefined);
 const ESTADO_COT = "Pendiente de autorización";
 const VIGENCIA_COT_DIAS = 7;
 // Cotizaciones del formato anterior (proveedor + productos) se leen como renglones de tienda.
@@ -15081,9 +15121,9 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
   const campo = { ...sx.sel, fontSize: 13, padding: "9px 10px" };
   const etq = { fontSize: 11, fontWeight: 600, color: T.inkSoft, marginBottom: 5, display: "block" };
   const cols = "62px 140px minmax(0, 1fr) 100px 28px";
-  return (
+  return createPortal(
     <div onClick={onCancelar} style={{ position: "fixed", inset: 0, background: "rgba(22,22,27,.45)", zIndex: 60, display: "grid", placeItems: "center", padding: 20 }}>
-      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Cotización" style={{ background: T.card, borderRadius: 16, width: "min(780px, 100%)", maxHeight: "90vh", overflow: "auto", padding: "20px 22px", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Cotización" style={{ filter: cotFiltroOscuro(), zoom: cotZoomCompacto(), background: T.card, borderRadius: 16, width: "min(780px, 100%)", maxHeight: "90vh", overflow: "auto", padding: "20px 22px", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
         <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 20, fontWeight: 600, marginBottom: 14 }}>{inicial.id ? "Editar cotización" : "Nueva cotización"}</div>
         <datalist id="alm-tiendas-cot">{catalogo.tiendas.map((p) => <option key={p} value={p} />)}</datalist>
         <datalist id="alm-solicitantes-cot">{catalogo.solicitantes.map((p) => <option key={p} value={p} />)}</datalist>
@@ -15151,5 +15191,855 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
         </div>
       </div>
     </div>
+    , document.body);
+}
+
+/* ============================================================
+   Bancos — cuentas bancarias y sus movimientos (se importan del estado de cuenta). Solo CONC_USUARIOS.
+   Colecciones: "bancos_cuentas" y "bancos_movimientos" (un documento por cuenta y mes). Ver bancosUtil.js.
+   ============================================================ */
+const BANCOS_COLS = "74px 92px 92px minmax(120px, 1.3fr) minmax(110px, 1fr) minmax(150px, 1.6fr) minmax(92px, 106px) minmax(92px, 106px) 122px";
+const BANCOS_CONOCIDOS = ["BBVA", "Santander", "Banorte", "HSBC", "Banamex", "Scotiabank", "Inbursa", "Banregio", "Afirme", "Banco Azteca", "Mercado Pago"];
+const letraColumna = (i) => { let s = "", n = i; do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0); return s; };
+const fechaCorta = (iso) => { const [y, m, d] = String(iso || "").split("-"); return y && m && d ? `${d}/${m}/${y.slice(2)}` : "—"; };
+
+const sucursalCorta = (n) => String(n || "").replace(/^FRANQUICIA\s+/i, "");
+const BANCOS_ENC = ["Fecha", "Folio sistema", "Folio factura", "Nombre", "Sucursal", "Concepto", "Ingreso", "Egreso", ""];
+
+// Renglón de un depósito ya aplicado a Cuentas por cobrar: todo sale de ahí (solo lectura).
+function FilaBancoAplicada({ l, onDeshacer }) {
+  const t = { fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: BANCOS_COLS, gap: 6, alignItems: "center", padding: "6px 0", borderTop: `1px solid ${T.lineSoft}` }}>
+      <div style={{ fontSize: 12, color: T.inkSoft }}>{fechaCorta(l.fecha)}</div>
+      <div style={t}>{l.folioSistema || "—"}</div>
+      <div style={t}>{l.folioFactura || "—"}</div>
+      <div title={l.nombre} style={{ ...t, fontWeight: 600 }}>{l.nombre}</div>
+      <div title={l.sucursal} style={t}>{l.sucursal}</div>
+      <div title={l.concepto} style={t}>{l.concepto}</div>
+      <div style={{ fontSize: 12.5, textAlign: "right", fontWeight: 600, color: T.ok }}>{aiMoney(l.ingreso)}</div>
+      <div />
+      <button onClick={onDeshacer} title="Quitar esta aplicación (el depósito vuelve a quedar por aplicar)" style={{ background: "none", border: "none", color: T.muted, fontSize: 11.5, cursor: "pointer", textAlign: "right", padding: 0 }}>Quitar</button>
+    </div>
+  );
+}
+
+// Renglón de un movimiento sin aplicar (o egreso): los datos se capturan a mano y se guardan al salir del campo.
+function FilaBanco({ l, onCambio, onQuitar, onAplicar }) {
+  const m = l.mov;
+  const campos = ["folioSistema", "folioFactura", "nombre", "sucursal", "concepto"];
+  const [d, setD] = useState(() => Object.fromEntries(campos.map((c) => [c, m[c] || ""])));
+  useEffect(() => { setD(Object.fromEntries(campos.map((c) => [c, m[c] || ""]))); }, [m.folioSistema, m.folioFactura, m.nombre, m.sucursal, m.concepto]);
+  const guardar = (c) => { const v = String(d[c] || "").trim(); if (v !== (m[c] || "")) onCambio({ [c]: v }); };
+  const celda = { ...sx.sel, padding: "6px 8px", fontSize: 12, minWidth: 0, width: "100%", boxSizing: "border-box" };
+  const porAplicar = l.ingreso > 0;
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: BANCOS_COLS, gap: 6, alignItems: "center", padding: "3px 0", borderTop: `1px solid ${T.lineSoft}`, background: porAplicar ? "rgba(183,121,31,0.05)" : "transparent" }}>
+      <div style={{ fontSize: 12, color: T.inkSoft }}>{fechaCorta(l.fecha)}</div>
+      {campos.map((c) => (
+        <input key={c} value={d[c]} onChange={(e) => setD((p) => ({ ...p, [c]: e.target.value.slice(0, 120) }))} onBlur={() => guardar(c)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} autoComplete="off" className="sel" style={celda} />
+      ))}
+      <div style={{ fontSize: 12.5, textAlign: "right", fontWeight: 600, color: T.ok }}>{l.ingreso ? aiMoney(l.ingreso) : ""}</div>
+      <div style={{ fontSize: 12.5, textAlign: "right", fontWeight: 600, color: T.bad }}>{l.egreso ? aiMoney(l.egreso) : ""}</div>
+      <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", alignItems: "center" }}>
+        {porAplicar && <button onClick={onAplicar} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "4px 9px", background: T.brand }}>Aplicar</button>}
+        <button onClick={onQuitar} title="Eliminar este movimiento" aria-label="Eliminar este movimiento" style={{ background: "none", border: "none", color: T.bad, fontSize: 17, lineHeight: 1, cursor: "pointer", padding: 0 }}>×</button>
+      </div>
+    </div>
+  );
+}
+
+// Aplica (todo o parte de) un depósito a documentos por cobrar de un cliente o de todos los clientes de un propietario.
+function BancosAplicarCxc({ mov, disponible, docs, clientes, onAplicar, onCancelar }) {
+  const [sel, setSel] = useState("");
+  const [asig, setAsig] = useState({}); // docId -> importe (texto)
+  const [folio, setFolio] = useState("");
+  const propietarios = useMemo(() => [...new Set(clientes.map((c) => c.propietario).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")), [clientes]);
+  const ids = useMemo(() => {
+    if (sel.startsWith("PROPIETARIO: ")) { const p = sel.slice(13); return new Set(clientes.filter((c) => c.propietario === p).map((c) => c.id)); }
+    if (sel.startsWith("CLIENTE: ")) { const c = clientes.find((x) => x.nombre === sel.slice(9)); return new Set(c ? [c.id] : []); }
+    return new Set();
+  }, [sel, clientes]);
+  const pendientes = useMemo(() => docs.filter((d) => ids.has(d.clienteId) && d.porCobrar > 0.004).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.oc - b.oc), [docs, ids]);
+  const total = Math.round(Object.values(asig).reduce((t, v) => t + tesNum(v), 0) * 100) / 100;
+  const resto = Math.round((disponible - total) * 100) / 100;
+  const cambiaSel = (v) => { setSel(v); setAsig({}); };
+  const poner = (lista) => setAsig(Object.fromEntries(lista.map((x) => [x.docId, String(x.importe)])));
+  const exacto = () => { const r = subconjuntoExacto(pendientes, disponible); if (r) poner(r); else window.alert("Ninguna combinación de documentos pendientes de esta selección suma exactamente el depósito."); };
+  const alternar = (d) => setAsig((p) => { const n = { ...p }; if (n[d.id] != null) delete n[d.id]; else { const falta = Math.max(0, resto); if (falta > 0.004) n[d.id] = String(Math.min(d.porCobrar, falta)); } return n; });
+  const lista = Object.entries(asig).map(([docId, v]) => ({ docId, importe: tesNum(v), d: pendientes.find((x) => x.id === docId) }));
+  const errorImp = lista.find((x) => !(x.importe > 0) || !x.d || x.importe > x.d.porCobrar + 0.004);
+  const ok = lista.length > 0 && !errorImp && resto >= -0.004;
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(22,22,27,0.45)", display: "flex", justifyContent: "center", alignItems: "flex-start", padding: "36px 16px", overflowY: "auto" }}>
+    <div style={{ ...sx.repCard, display: "grid", gap: 10, width: "min(980px, 100%)", background: "#fff", boxShadow: "0 18px 50px rgba(0,0,0,0.25)" }}>
+      <div style={{ fontWeight: 600, fontSize: 14 }}>Aplicar depósito del {fechaCorta(mov.fecha)} a Cuentas por cobrar</div>
+      <div style={{ fontSize: 12.5, color: T.muted }}>Depósito disponible para aplicar: <strong style={{ color: T.ink }}>{aiMoney(disponible)}</strong></div>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
+        <TField label="Cliente o propietario">
+          <input list="bn-aplicar-op" value={sel} onChange={(e) => cambiaSel(e.target.value)} placeholder="Escribe para buscar…" className="sel" style={{ ...sx.sel, width: 340 }} />
+          <datalist id="bn-aplicar-op">{propietarios.map((p) => <option key={p} value={`PROPIETARIO: ${p}`} />)}{[...clientes].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((c) => <option key={c.id} value={`CLIENTE: ${c.nombre}`} />)}</datalist>
+        </TField>
+        <TField label="Folio sistema (opcional)"><input value={folio} onChange={(e) => setFolio(e.target.value.slice(0, 30))} className="sel" style={{ ...sx.sel, width: 150 }} /></TField>
+        {pendientes.length > 0 && <>
+          <button onClick={() => poner(asignarAntiguosPrimero(pendientes, disponible))} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Más antiguas primero</button>
+          <button onClick={exacto} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cuadrar monto exacto</button>
+          <button onClick={() => setAsig({})} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Limpiar</button>
+        </>}
+      </div>
+      {sel && ids.size === 0 && <div style={{ fontSize: 12.5, color: T.warn }}>Elige una opción de la lista.</div>}
+      {ids.size > 0 && pendientes.length === 0 && <div style={{ fontSize: 12.5, color: T.muted }}>No hay documentos por cobrar de esa selección.</div>}
+      {pendientes.length > 0 && (
+        <div style={{ maxHeight: 300, overflowY: "auto", border: `1px solid ${T.lineSoft}`, borderRadius: 8 }}>
+          {pendientes.slice(0, 150).map((d) => (
+            <div key={d.id} style={{ display: "grid", gridTemplateColumns: "26px 70px 70px 1fr 110px 120px", gap: 8, alignItems: "center", padding: "5px 8px", borderTop: `1px solid ${T.lineSoft}`, fontSize: 12 }}>
+              <input type="checkbox" checked={asig[d.id] != null} onChange={() => alternar(d)} />
+              <span>{fechaCorta(d.fecha)}</span>
+              <span>{d.oc || "—"}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{sucursalCorta(d.cliente)}{d.concepto ? ` · ${d.concepto === "RENTA" ? "Renta" : "Regalías"} ${d.periodo}` : ""}</span>
+              <span style={{ textAlign: "right", color: T.muted }}>debe {aiMoney(d.porCobrar)}</span>
+              {asig[d.id] != null ? <input value={asig[d.id]} onChange={(e) => setAsig((p) => ({ ...p, [d.id]: limpiarMonto(e.target.value) }))} inputMode="decimal" className="sel" style={{ ...sx.sel, padding: "4px 8px", fontSize: 12, textAlign: "right" }} /> : <span />}
+            </div>
+          ))}
+          {pendientes.length > 150 && <div style={{ padding: "6px 10px", fontSize: 11.5, color: T.muted }}>Se muestran los 150 más antiguos de {pendientes.length}.</div>}
+        </div>
+      )}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 13 }}>Asignado <strong>{aiMoney(total)}</strong> · {resto >= -0.004 ? <>queda por aplicar <strong style={{ color: resto > 0.004 ? T.warn : T.ok }}>{aiMoney(Math.max(0, resto))}</strong></> : <strong style={{ color: T.bad }}>te pasas del depósito por {aiMoney(-resto)}</strong>}{errorImp ? <span style={{ color: T.bad }}> · revisa los importes (no pueden pasar de lo que debe cada documento)</span> : null}</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={onCancelar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+          <button disabled={!ok} onClick={() => onAplicar(lista.map((x) => ({ docId: x.docId, importe: x.importe })), folio.trim())} className="actbtn" style={{ ...sx.actbtn, background: ok ? T.ink : T.line, color: ok ? "#fff" : T.muted, cursor: ok ? "pointer" : "not-allowed" }}>Aplicar</button>
+        </div>
+      </div>
+    </div>
+    </div>
+  );
+}
+
+function BancosCuentaForm({ inicial, onGuardar, onCancelar }) {
+  const [banco, setBanco] = useState(inicial?.banco || "");
+  const [nombre, setNombre] = useState(inicial?.nombre || "");
+  const [saldo, setSaldo] = useState(inicial?.saldoInicial != null ? String(inicial.saldoInicial) : "");
+  const [fechaSaldo, setFechaSaldo] = useState(inicial?.fechaSaldo || "");
+  const ok = banco.trim() && nombre.trim() && String(saldo).trim() !== "" && fechaSaldo;
+  return (
+    <div style={{ ...sx.repCard, display: "grid", gap: 12, marginBottom: 14 }}>
+      <div style={{ fontWeight: 600, fontSize: 14 }}>{inicial ? "Editar cuenta" : "Nueva cuenta bancaria"}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 12 }}>
+        <TField label="Banco"><input list="bn-bancos" value={banco} onChange={(e) => setBanco(e.target.value.slice(0, 40))} placeholder="Ej. BBVA" className="sel" style={sx.sel} /><datalist id="bn-bancos">{BANCOS_CONOCIDOS.map((b) => <option key={b} value={b} />)}</datalist></TField>
+        <TField label="Nombre de la cuenta"><input value={nombre} onChange={(e) => setNombre(e.target.value.slice(0, 60))} placeholder="Ej. Cuenta empresarial ···1234" className="sel" style={sx.sel} /></TField>
+        <TField label="Saldo inicial"><input value={saldo} onChange={(e) => setSaldo(limpiarMonto(e.target.value))} inputMode="decimal" placeholder="$0.00" className="sel" style={sx.sel} /></TField>
+        <TField label="Saldo al día"><input type="date" value={fechaSaldo} onChange={(e) => setFechaSaldo(e.target.value)} className="sel" style={sx.sel} /></TField>
+      </div>
+      <div style={{ fontSize: 11.5, color: T.muted }}>Los movimientos desde esa fecha se suman o restan a este saldo.</div>
+      <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+        <button onClick={onCancelar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+        <button disabled={!ok} onClick={() => onGuardar({ banco: banco.trim(), nombre: nombre.trim(), saldoInicial: tesNum(saldo), fechaSaldo })} className="actbtn" style={{ ...sx.actbtn, background: ok ? T.ink : T.line, color: ok ? "#fff" : T.muted, cursor: ok ? "pointer" : "not-allowed" }}>Guardar</button>
+      </div>
+    </div>
+  );
+}
+
+function BancosImportar({ cuenta, existentes, onImportar, onCancelar }) {
+  const [archivo, setArchivo] = useState("");
+  const [hojas, setHojas] = useState(null); // { nombreHoja: filas[][] }
+  const [hoja, setHoja] = useState("");
+  const [mapeo, setMapeo] = useState(null);
+  const [auto, setAuto] = useState(false);     // el archivo se reconoció solo (Fecha, Cargos, Abonos)
+  const [ajustar, setAjustar] = useState(false); // el usuario quiere elegir las columnas a mano
+  const [error, setError] = useState("");
+  const filas = hojas && hoja ? hojas[hoja] || [] : [];
+  const ancho = Math.max(0, ...filas.slice(0, 60).map((f) => (f || []).length));
+  const leer = async (file) => {
+    setError("");
+    try {
+      const buf = await file.arrayBuffer();
+      let wb;
+      if (/\.(csv|txt)$/i.test(file.name)) {
+        let txt = new TextDecoder("utf-8").decode(buf);
+        if (txt.includes("�")) txt = new TextDecoder("windows-1252").decode(buf);
+        wb = XLSX.read(txt, { type: "string", raw: true });
+      } else wb = XLSX.read(buf, { type: "array" });
+      const h = {};
+      for (const n of wb.SheetNames) h[n] = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: "" });
+      const primera = wb.SheetNames.find((n) => (h[n] || []).length) || wb.SheetNames[0];
+      if (!primera || !(h[primera] || []).length) { setError("El archivo no tiene datos."); return; }
+      setArchivo(file.name); setHojas(h); setHoja(primera);
+      const au = mapeoAuto(h[primera]);
+      setAuto(!!au); setAjustar(false);
+      const guess = adivinarMapeo(h[primera]);
+      const g = cuenta.mapeo && cuenta.mapeo.fecha >= 0 && cuenta.mapeo.fecha < Math.max(...h[primera].slice(0, 60).map((f) => (f || []).length)) ? cuenta.mapeo : guess;
+      setMapeo(au || g);
+    } catch (e) { setError("No se pudo leer el archivo. Usa un Excel (.xlsx, .xls) o un CSV."); }
+  };
+  const cambiarHoja = (n) => { setHoja(n); const au = mapeoAuto(hojas[n] || []); setAuto(!!au); setMapeo(au || adivinarMapeo(hojas[n] || [])); };
+  const res = useMemo(() => (mapeo ? filasAMovimientos(filas, mapeo) : { movs: [], descartadas: 0 }), [filas, mapeo]);
+  const { nuevos, repetidos } = useMemo(() => separarNuevos(res.movs, existentes), [res, existentes]);
+  const tot = totalesMov(nuevos);
+  const fechas = nuevos.map((m) => m.fecha).sort();
+  const antes = cuenta.fechaSaldo ? nuevos.filter((m) => m.fecha < cuenta.fechaSaldo).length : 0;
+  const encabezados = mapeo && mapeo.hdr >= 0 ? filas[mapeo.hdr] || [] : filas[Math.max(0, (mapeo?.fila0 || 0) - 1)] || [];
+  const opciones = Array.from({ length: ancho }, (_, i) => ({ v: i, t: `${letraColumna(i)} · ${String(encabezados[i] ?? "").slice(0, 22) || "(sin título)"}` }));
+  const Sel = ({ label, k, ninguna = "(no aplica)" }) => (
+    <TField label={label}>
+      <select value={mapeo[k]} onChange={(e) => setMapeo((p) => ({ ...p, [k]: Number(e.target.value) }))} className="sel" style={sx.sel}>
+        <option value={-1}>{ninguna}</option>
+        {opciones.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}
+      </select>
+    </TField>
+  );
+  const unaColumna = mapeo && mapeo.monto >= 0;
+  const listoParaImportar = mapeo && mapeo.fecha >= 0 && (unaColumna || mapeo.ingreso >= 0 || mapeo.egreso >= 0) && nuevos.length > 0;
+  return (
+    <div style={{ display: "grid", gap: 14 }}>
+      <div style={{ ...sx.repCard, display: "grid", gap: 10 }}>
+        <div style={{ fontWeight: 600, fontSize: 14 }}>Importar estado de cuenta · {cuenta.banco} {cuenta.nombre}</div>
+        <div style={{ fontSize: 12, color: T.muted }}>Sube el archivo tal como lo descargas del banco (Excel o CSV). Solo se toman la fecha, los cargos y los abonos; la descripción del banco no se usa. Si ya importaste esos movimientos, no se duplican.</div>
+        <input type="file" accept=".xlsx,.xls,.csv,.txt" onChange={(e) => { const f = e.target.files && e.target.files[0]; if (f) leer(f); }} />
+        {error && <div style={{ color: T.bad, fontSize: 12.5 }}>{error}</div>}
+      </div>
+      {mapeo && (
+        <>
+          {auto && !ajustar && <div style={{ fontSize: 12, color: T.muted }}>Archivo reconocido: {archivo} · <button onClick={() => setAjustar(true)} style={{ background: "none", border: "none", color: T.brand, fontWeight: 600, fontSize: 12, cursor: "pointer", padding: 0 }}>ajustar columnas a mano</button></div>}
+          {(!auto || ajustar) && <div style={{ ...sx.repCard, display: "grid", gap: 12 }}>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>Columnas del archivo <span style={{ fontWeight: 400, color: T.muted, fontSize: 12 }}>· {archivo}</span></div>
+            {Object.keys(hojas).length > 1 && (
+              <TField label="Hoja"><select value={hoja} onChange={(e) => cambiarHoja(e.target.value)} className="sel" style={sx.sel}>{Object.keys(hojas).map((n) => <option key={n} value={n}>{n}</option>)}</select></TField>
+            )}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
+              <TField label="Los datos empiezan en el renglón"><input type="number" min={1} value={(mapeo.fila0 || 0) + 1} onChange={(e) => setMapeo((p) => ({ ...p, fila0: Math.max(0, (Number(e.target.value) || 1) - 1) }))} className="sel" style={sx.sel} /></TField>
+              <Sel label="Fecha" k="fecha" ninguna="Elige la columna" />
+              <Sel label="Concepto / descripción" k="concepto" />
+              <Sel label="Referencia (opcional)" k="referencia" />
+              <TField label="Montos">
+                <select value={unaColumna ? "uno" : "dos"} onChange={(e) => setMapeo((p) => (e.target.value === "uno" ? { ...p, monto: p.monto >= 0 ? p.monto : (p.ingreso >= 0 ? p.ingreso : 0), ingreso: -1, egreso: -1 } : { ...p, monto: -1 }))} className="sel" style={sx.sel}>
+                  <option value="dos">Columnas de abonos y cargos</option>
+                  <option value="uno">Una columna (+ ingreso / − egreso)</option>
+                </select>
+              </TField>
+              {unaColumna ? <Sel label="Importe" k="monto" ninguna="Elige la columna" /> : (<><Sel label="Ingresos (abonos / depósitos)" k="ingreso" /><Sel label="Egresos (cargos / retiros)" k="egreso" /></>)}
+              <Sel label="Saldo del banco (opcional)" k="saldo" />
+              <TField label="Formato de fecha"><select value={mapeo.formato} onChange={(e) => setMapeo((p) => ({ ...p, formato: e.target.value }))} className="sel" style={sx.sel}><option value="dmy">Día/Mes/Año</option><option value="mdy">Mes/Día/Año</option></select></TField>
+            </div>
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ borderCollapse: "collapse", fontSize: 11.5, minWidth: "100%" }}>
+                <thead><tr>{opciones.map((o) => <th key={o.v} style={{ textAlign: "left", padding: "4px 8px", color: T.muted, fontWeight: 700, whiteSpace: "nowrap" }}>{letraColumna(o.v)}</th>)}</tr></thead>
+                <tbody>
+                  {filas.slice(Math.max(0, (mapeo.fila0 || 0) - 1), (mapeo.fila0 || 0) + 6).map((f, r) => (
+                    <tr key={r} style={{ borderTop: `1px solid ${T.lineSoft}`, color: r === 0 && (mapeo.fila0 || 0) > 0 ? T.muted : T.ink }}>{opciones.map((o) => <td key={o.v} style={{ padding: "4px 8px", whiteSpace: "nowrap", maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis" }}>{String((f || [])[o.v] ?? "")}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>}
+          <div style={{ ...sx.repCard, display: "grid", gap: 8 }}>
+            <div style={{ fontWeight: 600, fontSize: 14 }}>Resultado</div>
+            <div style={{ fontSize: 13 }}><strong>{nuevos.length}</strong> movimientos nuevos{fechas.length ? ` (del ${fechaCorta(fechas[0])} al ${fechaCorta(fechas[fechas.length - 1])})` : ""} · ingresos <strong style={{ color: T.ok }}>{aiMoney(tot.ingresos)}</strong> · egresos <strong style={{ color: T.bad }}>{aiMoney(tot.egresos)}</strong></div>
+            <div style={{ fontSize: 12, color: T.muted }}>{repetidos.length} ya estaban en la cuenta · {res.descartadas} renglones ignorados (sin fecha o sin monto, como totales y encabezados).</div>
+            {antes > 0 && <div style={{ fontSize: 12, color: T.warn }}>{antes} movimiento{antes === 1 ? "" : "s"} son anteriores al saldo inicial ({fechaCorta(cuenta.fechaSaldo)}) y no sumarán al saldo.</div>}
+            {mapeo.fecha < 0 && <div style={{ fontSize: 12, color: T.bad }}>Elige qué columna es la fecha.</div>}
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button onClick={onCancelar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+            <button disabled={!listoParaImportar} onClick={() => onImportar(nuevos, mapeo)} className="actbtn" style={{ ...sx.actbtn, background: listoParaImportar ? T.ink : T.line, color: listoParaImportar ? "#fff" : T.muted, cursor: listoParaImportar ? "pointer" : "not-allowed" }}>Importar {nuevos.length} movimientos</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function BancosPantalla({ onCerrarSesion }) {
+  const [cuentas, setCuentas, cuentasListas] = usePersistedCollection("bancos_cuentas");
+  const [docs, setDocs, docsListos] = usePersistedCollection("bancos_movimientos");
+  const [mesesCxc, setMesesCxc, cxcListos] = usePersistedCollection("cxc_documentos");
+  const [clientesCxc, , clientesListos] = usePersistedCollection("cxc_clientes");
+  const [vista, setVista] = useState("inicio"); // inicio | cuenta | importar
+  const [cuentaId, setCuentaId] = useState(null);
+  const [formCuenta, setFormCuenta] = useState(null); // null | "nueva" | cuenta
+  const [mes, setMes] = useState("");
+  const [soloPendientes, setSoloPendientes] = useState(false);
+  const [busca, setBusca] = useState("");
+  const [nuevoMov, setNuevoMov] = useState(null);
+  const [aplicando, setAplicando] = useState(null); // id del depósito que se está aplicando a Cuentas por cobrar
+  const hoy = fechaLocalISO();
+  // Documentos por cobrar y los abonos que vienen de un movimiento de banco (abono.movId).
+  const docsCxc = useMemo(() => mesesCxc.flatMap((mm) => (mm.documentos || []).map((d) => calcDoc(d, hoy))), [mesesCxc, hoy]);
+  const clientePorId = useMemo(() => new Map(clientesCxc.map((c) => [c.id, c])), [clientesCxc]);
+  const abonosPorMov = useMemo(() => {
+    const mp = new Map();
+    for (const d of docsCxc) for (const a of d.abonos || []) if (a.movId) { if (!mp.has(a.movId)) mp.set(a.movId, []); mp.get(a.movId).push({ abono: a, doc: d }); }
+    return mp;
+  }, [docsCxc]);
+  if (!cuentasListas || !docsListos || !cxcListos || !clientesListos) return (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <header style={sx.header} className="noprint"><div><div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Bancos</div></div><AccountMenu onCerrarSesion={onCerrarSesion} /></header>
+      <main style={sx.main}><div style={sx.empty}>Cargando bancos…</div></main>
+    </div>
+  );
+  const r2b = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const aplicadoDe = (m) => r2b((abonosPorMov.get(m.id) || []).reduce((t, x) => t + (Number(x.abono.importe) || 0), 0));
+  const restoDe = (m) => (m.ingreso > 0 ? r2b(m.ingreso - aplicadoDe(m)) : 0);
+  // Renglones que se ven de un movimiento: uno por cada nota a la que se aplicó + lo que falta por aplicar (o el egreso).
+  const lineasDe = (m) => {
+    const out = (abonosPorMov.get(m.id) || []).map((x) => {
+      const cli = clientePorId.get(x.doc.clienteId);
+      return { tipo: "aplicada", id: x.abono.id, abono: x.abono, fecha: m.fecha, folioSistema: x.abono.folioSistema || "", folioFactura: x.doc.oc ? String(x.doc.oc) : "", nombre: (cli && cli.propietario) || x.doc.cliente || "", sucursal: sucursalCorta(x.doc.cliente), concepto: x.doc.concepto ? `${x.doc.concepto === "RENTA" ? "RENTA" : "REGALIAS"} ${x.doc.periodo || ""}`.trim() : `VENTA ALMACEN ${x.doc.oc || ""}`.trim(), ingreso: Number(x.abono.importe) || 0, egreso: 0 };
+    });
+    const resto = restoDe(m);
+    if (m.egreso > 0 || resto > 0.004) out.push({ tipo: "libre", id: m.id, mov: m, fecha: m.fecha, folioSistema: m.folioSistema || "", folioFactura: m.folioFactura || "", nombre: m.nombre || "", sucursal: m.sucursal || "", concepto: m.concepto || "", ingreso: m.ingreso > 0 ? resto : 0, egreso: m.egreso || 0 });
+    return out;
+  };
+  const movsDe = (id) => docs.filter((d) => d.cuentaId === id).flatMap((d) => d.movimientos || []);
+  const cuenta = cuentas.find((c) => c.id === cuentaId) || null;
+  const movsCuenta = cuenta ? movsDe(cuenta.id) : [];
+  const meses = cuenta ? [...new Set(docs.filter((d) => d.cuentaId === cuenta.id && (d.movimientos || []).length).map((d) => d.mes))].sort().reverse() : [];
+  const mesVer = mes || meses[0] || hoy.slice(0, 7);
+  const docMes = cuenta ? docs.find((d) => d.id === idDocMes(cuenta.id, mesVer)) : null;
+  const deMes = (docMes?.movimientos || []).slice().sort((a, b) => a.fecha.localeCompare(b.fecha) || String(a.hora || "").localeCompare(String(b.hora || "")) || (a.ord ?? 0) - (b.ord ?? 0));
+  const q = busca.trim().toLowerCase();
+  const textoMov = (m) => `${m.concepto || ""} ${m.nombre || ""} ${m.sucursal || ""} ${m.folioSistema || ""} ${m.folioFactura || ""} ${m.referencia || ""} ${lineasDe(m).map((l) => `${l.nombre} ${l.sucursal} ${l.folioFactura} ${l.folioSistema} ${l.concepto}`).join(" ")}`.toLowerCase();
+  const visibles = deMes.filter((m) => (!soloPendientes || restoDe(m) > 0.004) && (!q || textoMov(m).includes(q)));
+  const pendientesMes = deMes.filter((m) => restoDe(m) > 0.004).length;
+  const totMes = totalesMov(deMes);
+  const saldoTotal = cuentas.reduce((s, c) => s + saldoCuenta(c, movsDe(c.id)), 0);
+
+  const guardarCuenta = (datos) => {
+    if (formCuenta && formCuenta !== "nueva") setCuentas((p) => p.map((c) => (c.id === formCuenta.id ? { ...c, ...datos, editadoPor: getUsername() } : c)));
+    else setCuentas((p) => [...p, { id: `bc-${Date.now()}`, ...datos, creadoEn: new Date().toISOString(), creadoPor: getUsername() }]);
+    setFormCuenta(null);
+  };
+  const eliminarCuenta = (c) => {
+    if (movsDe(c.id).length) { window.alert("Esta cuenta tiene movimientos. Elimina primero sus movimientos para poder quitarla."); return; }
+    if (!window.confirm(`¿Eliminar la cuenta ${c.banco} ${c.nombre}?`)) return;
+    setCuentas((p) => p.filter((x) => x.id !== c.id));
+    setVista("inicio"); setCuentaId(null);
+  };
+  // Agrega movimientos a los documentos de su mes (crea el documento si no existe).
+  const agregarMovs = (id, lista) => {
+    const ahora = new Date().toISOString(), quien = getUsername();
+    const completos = lista.map((m, i) => ({ categoria: "", subcategoria: "", detalle: "", nombre: "", origen: "importado", ...m, id: `bm-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 6)}`, creadoEn: ahora, creadoPor: quien }));
+    setDocs((p) => {
+      let sig = p;
+      for (const mesX of [...new Set(completos.map((m) => mesDe(m.fecha)))]) {
+        const nuevos = completos.filter((m) => mesDe(m.fecha) === mesX);
+        const did = idDocMes(id, mesX);
+        sig = sig.some((d) => d.id === did) ? sig.map((d) => (d.id === did ? { ...d, movimientos: [...(d.movimientos || []), ...nuevos] } : d)) : [...sig, { id: did, cuentaId: id, mes: mesX, movimientos: nuevos }];
+      }
+      return sig;
+    });
+  };
+  const cambiarMov = (movId, cambios) => setDocs((p) => p.map((d) => (d.id === docMes?.id ? { ...d, movimientos: d.movimientos.map((m) => (m.id === movId ? { ...m, ...cambios } : m)) } : d)));
+  const quitarAbonos = (pred) => setMesesCxc((p) => p.map((mm) => ((mm.documentos || []).some((d) => (d.abonos || []).some(pred)) ? { ...mm, documentos: mm.documentos.map((d) => ((d.abonos || []).some(pred) ? { ...d, abonos: d.abonos.filter((a) => !pred(a)) } : d)) } : mm)));
+  const aplicarMov = (m, lista, folio) => {
+    const ts = Date.now(), quien = getUsername();
+    const mapa = new Map(lista.map((x, i) => [x.docId, { ...x, i }]));
+    setMesesCxc((p) => p.map((mm) => ((mm.documentos || []).some((d) => mapa.has(d.id)) ? { ...mm, documentos: mm.documentos.map((d) => (mapa.has(d.id) ? { ...d, abonos: [...(d.abonos || []), { id: `cxa-${ts}-${mapa.get(d.id).i}`, fecha: m.fecha, importe: mapa.get(d.id).importe, glosa: `Banco ${cuenta.banco}`, movId: m.id, cuentaId: cuenta.id, folioSistema: folio || "", registradoPor: quien }] } : d)) } : mm)));
+    setAplicando(null);
+  };
+  const deshacerAplicacion = (l) => { if (window.confirm(`¿Quitar la aplicación de ${aiMoney(l.ingreso)} a ${l.sucursal || l.nombre}? El depósito vuelve a quedar por aplicar.`)) quitarAbonos((a) => a.id === l.abono.id); };
+  const quitarMov = (m) => {
+    const tieneApps = (abonosPorMov.get(m.id) || []).length > 0;
+    if (!window.confirm(`¿Eliminar el movimiento del ${fechaCorta(m.fecha)} por ${aiMoney(m.ingreso || m.egreso)}?${tieneApps ? " También se quitarán sus abonos en Cuentas por cobrar." : ""}`)) return;
+    if (tieneApps) quitarAbonos((a) => a.movId === m.id);
+    setDocs((p) => p.map((d) => (d.id === docMes?.id ? { ...d, movimientos: d.movimientos.filter((x) => x.id !== m.id) } : d)));
+  };
+  const importar = (nuevos, mapeo) => {
+    agregarMovs(cuenta.id, nuevos);
+    setCuentas((p) => p.map((c) => (c.id === cuenta.id ? { ...c, mapeo } : c)));
+    setMes(mesDe(nuevos.map((m) => m.fecha).sort().slice(-1)[0]));
+    setVista("cuenta");
+  };
+  const guardarManual = () => {
+    const ing = tesNum(nuevoMov.ingreso), egr = tesNum(nuevoMov.egreso);
+    if (!nuevoMov.fecha || !String(nuevoMov.concepto).trim() || (ing > 0) === (egr > 0)) { window.alert("Pon fecha, concepto y un monto (ingreso o egreso, no los dos)."); return; }
+    agregarMovs(cuenta.id, [{ fecha: nuevoMov.fecha, concepto: nuevoMov.concepto.trim(), referencia: "", ingreso: ing, egreso: egr, saldoBanco: null, ord: 0, origen: "manual" }]);
+    setMes(mesDe(nuevoMov.fecha));
+    setNuevoMov(null);
+  };
+  const exportar = () => exportarExcelConTitulo(`Bancos ${cuenta.banco} ${mesVer}`, [
+    { titulo: "Fecha", valor: (l) => l.fecha }, { titulo: "Folio sistema", valor: (l) => l.folioSistema }, { titulo: "Folio factura", valor: (l) => l.folioFactura },
+    { titulo: "Nombre", valor: (l) => l.nombre }, { titulo: "Sucursal", valor: (l) => l.sucursal }, { titulo: "Concepto", valor: (l) => l.concepto },
+    { titulo: "Ingreso", valor: (l) => l.ingreso || "" }, { titulo: "Egreso", valor: (l) => l.egreso || "" },
+  ], deMes.flatMap(lineasDe));
+
+  const subtitulo = vista === "importar" ? "Importar estado de cuenta" : vista === "cuenta" && cuenta ? `${cuenta.banco} · ${cuenta.nombre}` : "Cuentas";
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      <header style={sx.header} className="noprint">
+        <div>
+          <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Bancos</div>
+          <div style={{ fontSize: 11, color: T.muted, letterSpacing: "0.04em", textTransform: "uppercase" }}>{subtitulo}</div>
+        </div>
+        <AccountMenu onCerrarSesion={onCerrarSesion} />
+      </header>
+      <main style={sx.main}>
+        {vista !== "inicio" && <button onClick={() => { setVista(vista === "importar" ? "cuenta" : "inicio"); if (vista === "cuenta") { setCuentaId(null); setMes(""); } }} style={sx.back}>‹ {vista === "importar" ? (cuenta ? cuenta.banco : "Bancos") : "Bancos"}</button>}
+        <div style={sx.h1row}>
+          <h1 style={sx.h1}>{vista === "cuenta" && cuenta ? `${cuenta.banco} · ${cuenta.nombre}` : vista === "importar" ? "Importar estado de cuenta" : "Bancos"}</h1>
+          {vista === "inicio" && !formCuenta && <button onClick={() => setFormCuenta("nueva")} className="actbtn" style={{ ...sx.actbtn, background: T.brand }}>+ Cuenta</button>}
+          {vista === "cuenta" && cuenta && <button onClick={() => setVista("importar")} className="actbtn" style={{ ...sx.actbtn, background: T.brand }}>Importar estado de cuenta</button>}
+        </div>
+
+        {formCuenta && <BancosCuentaForm inicial={formCuenta === "nueva" ? null : formCuenta} onGuardar={guardarCuenta} onCancelar={() => setFormCuenta(null)} />}
+
+        {vista === "inicio" && (
+          <>
+            <div style={{ ...sx.repCard, marginBottom: 14 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.05em" }}>Saldo total en bancos</div>
+              <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 34, fontWeight: 700, color: saldoTotal < 0 ? T.bad : T.brand, marginTop: 2 }}>{cuentas.length ? aiMoney(saldoTotal) : "—"}</div>
+            </div>
+            {cuentas.length === 0 && !formCuenta && <div style={sx.empty}>Todavía no hay cuentas. Da de alta la primera con "+ Cuenta" y después importa su estado de cuenta.</div>}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 12 }}>
+              {cuentas.map((c) => {
+                const ms = movsDe(c.id);
+                const mesAct = ms.filter((m) => mesDe(m.fecha) === hoy.slice(0, 7));
+                const t = totalesMov(mesAct);
+                const sin = ms.filter((m) => restoDe(m) > 0.004).length;
+                const sb = ultimoSaldoBanco(ms);
+                const sc = saldoCuenta(c, ms);
+                return (
+                  <button key={c.id} onClick={() => { setCuentaId(c.id); setMes(""); setVista("cuenta"); }} className="rowbtn" style={{ ...sx.deptoCard, cursor: "pointer", textAlign: "left", display: "grid", gap: 6, alignContent: "start" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}><Ico name="Landmark" size={20} strokeWidth={1.6} color={T.brand} /><strong style={{ fontSize: 13.5 }}>{c.banco}</strong></div>
+                    <div style={{ fontSize: 11.5, color: T.muted }}>{c.nombre}</div>
+                    <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 24, fontWeight: 700, color: sc < 0 ? T.bad : T.ink }}>{aiMoney(sc)}</div>
+                    <div style={{ fontSize: 11.5, color: T.muted }}>Este mes: <span style={{ color: T.ok, fontWeight: 600 }}>{aiMoney(t.ingresos)}</span> · <span style={{ color: T.bad, fontWeight: 600 }}>{aiMoney(t.egresos)}</span></div>
+                    {sb && <div style={{ fontSize: 11, color: Math.abs(sb.saldo - sc) < 0.005 ? T.muted : T.warn }}>Saldo del banco al {fechaCorta(sb.fecha)}: {aiMoney(sb.saldo)}{Math.abs(sb.saldo - sc) < 0.005 ? " · cuadra" : " · no cuadra con el saldo de arriba"}</div>}
+                    {sin > 0 && <span style={{ justifySelf: "start", fontSize: 10.5, fontWeight: 700, padding: "2px 9px", borderRadius: 99, color: T.warn, background: T.warnSoft }}>{sin} depósito{sin === 1 ? "" : "s"} por aplicar</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+
+        {vista === "importar" && cuenta && <BancosImportar cuenta={cuenta} existentes={movsCuenta} onImportar={importar} onCancelar={() => setVista("cuenta")} />}
+
+        {vista === "cuenta" && cuenta && (
+          <>
+            <div style={{ ...sx.repCard, marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+              <div>
+                <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.05em" }}>Saldo de la cuenta</div>
+                <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 34, fontWeight: 700, color: saldoCuenta(cuenta, movsCuenta) < 0 ? T.bad : T.brand, marginTop: 2 }}>{aiMoney(saldoCuenta(cuenta, movsCuenta))}</div>
+              </div>
+              <div style={{ display: "grid", gap: 3, fontSize: 12, color: T.muted, textAlign: "right" }}>
+                <span>Saldo inicial {aiMoney(cuenta.saldoInicial)} al {fechaCorta(cuenta.fechaSaldo)}</span>
+                <span>
+                  <button onClick={() => setFormCuenta(cuenta)} style={{ background: "none", border: "none", color: T.brand, fontWeight: 600, fontSize: 12, cursor: "pointer", padding: 0 }}>Editar cuenta</button>
+                  {movsCuenta.length === 0 && <> · <button onClick={() => eliminarCuenta(cuenta)} style={{ background: "none", border: "none", color: T.bad, fontWeight: 600, fontSize: 12, cursor: "pointer", padding: 0 }}>Eliminar cuenta</button></>}
+                </span>
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+              <TField label="Mes"><input type="month" value={mesVer} onChange={(e) => setMes(e.target.value)} className="sel" style={{ ...sx.sel, width: 170 }} /></TField>
+              <TField label="Buscar"><input value={busca} onChange={(e) => setBusca(e.target.value)} placeholder="Nombre, sucursal, folio…" className="sel" style={{ ...sx.sel, width: 220 }} /></TField>
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12.5, cursor: "pointer", paddingBottom: 8 }}><input type="checkbox" checked={soloPendientes} onChange={(e) => setSoloPendientes(e.target.checked)} />Solo depósitos por aplicar{pendientesMes ? ` (${pendientesMes})` : ""}</label>
+              <div style={{ marginLeft: "auto", display: "flex", gap: 8 }}>
+                {!nuevoMov && <button onClick={() => setNuevoMov({ fecha: hoy, concepto: "", ingreso: "", egreso: "" })} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>+ Movimiento</button>}
+                {deMes.length > 0 && <button onClick={exportar} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Exportar Excel</button>}
+              </div>
+            </div>
+            {nuevoMov && (
+              <div style={{ ...sx.repCard, display: "grid", gap: 10, marginBottom: 12 }}>
+                <div style={{ fontWeight: 600, fontSize: 13 }}>Movimiento manual</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10, alignItems: "end" }}>
+                  <TField label="Fecha"><input type="date" value={nuevoMov.fecha} onChange={(e) => setNuevoMov((p) => ({ ...p, fecha: e.target.value }))} className="sel" style={sx.sel} /></TField>
+                  <TField label="Concepto"><input value={nuevoMov.concepto} onChange={(e) => setNuevoMov((p) => ({ ...p, concepto: e.target.value.slice(0, 240) }))} className="sel" style={sx.sel} /></TField>
+                  <TField label="Ingreso"><input value={nuevoMov.ingreso} onChange={(e) => setNuevoMov((p) => ({ ...p, ingreso: limpiarMonto(e.target.value), egreso: e.target.value ? "" : p.egreso }))} inputMode="decimal" placeholder="$0.00" className="sel" style={sx.sel} /></TField>
+                  <TField label="Egreso"><input value={nuevoMov.egreso} onChange={(e) => setNuevoMov((p) => ({ ...p, egreso: limpiarMonto(e.target.value), ingreso: e.target.value ? "" : p.ingreso }))} inputMode="decimal" placeholder="$0.00" className="sel" style={sx.sel} /></TField>
+                </div>
+                <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                  <button onClick={() => setNuevoMov(null)} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+                  <button onClick={guardarManual} className="actbtn" style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>Agregar</button>
+                </div>
+              </div>
+            )}
+            {aplicando && (() => { const m = deMes.find((x) => x.id === aplicando); return m ? <BancosAplicarCxc key={m.id} mov={m} disponible={restoDe(m)} docs={docsCxc} clientes={clientesCxc} onAplicar={(lista, folio) => aplicarMov(m, lista, folio)} onCancelar={() => setAplicando(null)} /> : null; })()}
+            <div style={{ ...sx.repCard, marginBottom: 12, display: "flex", gap: 20, flexWrap: "wrap", fontSize: 13 }}>
+              <span>Ingresos <strong style={{ color: T.ok }}>{aiMoney(totMes.ingresos)}</strong></span>
+              <span>Egresos <strong style={{ color: T.bad }}>{aiMoney(totMes.egresos)}</strong></span>
+              <span>Neto <strong>{aiMoney(totMes.ingresos - totMes.egresos)}</strong></span>
+              <span style={{ color: T.muted }}>{deMes.length} movimiento{deMes.length === 1 ? "" : "s"}</span>
+            </div>
+            {deMes.length === 0 ? <div style={sx.empty}>{movsCuenta.length ? "No hay movimientos en este mes." : 'Esta cuenta aún no tiene movimientos. Usa "Importar estado de cuenta".'}</div> : (
+              <div style={{ ...sx.repCard, overflowX: "auto", padding: "10px 14px" }}>
+                <div style={{ minWidth: 1060 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: BANCOS_COLS, gap: 6, fontSize: 11, fontWeight: 700, color: T.muted, paddingBottom: 4 }}>
+                    {BANCOS_ENC.map((h, i) => <div key={i} style={{ textAlign: h === "Ingreso" || h === "Egreso" ? "right" : "left" }}>{h}</div>)}
+                  </div>
+                  {visibles.flatMap((m) => lineasDe(m)).map((l) => l.tipo === "aplicada"
+                    ? <FilaBancoAplicada key={l.id} l={l} onDeshacer={() => deshacerAplicacion(l)} />
+                    : <FilaBanco key={l.id} l={l} onCambio={(c) => cambiarMov(l.mov.id, c)} onQuitar={() => quitarMov(l.mov)} onAplicar={() => setAplicando(l.mov.id)} />)}
+                  {visibles.length === 0 && <div style={{ fontSize: 12.5, color: T.muted, padding: "10px 0" }}>Ningún movimiento coincide con el filtro.</div>}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+/* ============================================================
+   Cuentas por cobrar — lo que clientes (franquicias, sucursales propias, empleados…) deben a la empresa.
+   Basado en el reporte "Cuentas por cobrar 2026": documentos con crédito, abonos, vencimientos y reporte por cliente.
+   Colecciones: "cxc_clientes" y "cxc_documentos" (un documento por mes de emisión). Ver cxcUtil.js.
+   ============================================================ */
+const colorEstadoCxc = (e) => (e === "Vencido" ? T.bad : e === "Pagado" ? T.ok : T.warn);
+const chipCxc = (e) => <span style={{ fontSize: 10.5, fontWeight: 700, padding: "2px 9px", borderRadius: 99, color: colorEstadoCxc(e), background: e === "Vencido" ? "#FDECEA" : e === "Pagado" ? T.okSoft : T.warnSoft, whiteSpace: "nowrap" }}>{e}</span>;
+const textoDiasCxc = (d) => (d.estado === "Pagado" ? "—" : d.diasPorVencer < 0 ? `${-d.diasPorVencer} días vencido` : d.diasPorVencer === 0 ? "vence hoy" : `en ${d.diasPorVencer} días`);
+
+function CuentasCobrarPantalla({ onCerrarSesion }) {
+  const [clientes, setClientes, clientesListos] = usePersistedCollection("cxc_clientes");
+  const [meses, setMeses, mesesListos] = usePersistedCollection("cxc_documentos");
+  const [ventasAlm, , ventasListas] = usePersistedCollection("ventas_almacen");
+  const [tab, setTab] = useState("reporte"); // reporte | documentos | clientes
+  const [filtroTipo, setFiltroTipo] = useState("");
+  const [filtroCliente, setFiltroCliente] = useState("");
+  const [filtroEstado, setFiltroEstado] = useState("abiertos"); // abiertos | vencidos | pagados | todos
+  const [busca, setBusca] = useState("");
+  const [limite, setLimite] = useState(100);
+  const [nuevoDoc, setNuevoDoc] = useState(null);
+  const [abonando, setAbonando] = useState(null); // { docId, fecha, importe, glosa }
+  const [abierto, setAbierto] = useState(null);   // documento con sus abonos desplegados
+  const hoy = fechaLocalISO();
+  const docs = useMemo(() => {
+    const nombres = new Map(clientes.map((c) => [c.id, c.nombre]));
+    const credito = new Map(clientes.map((c) => [c.id, c.diasCredito]));
+    // Los documentos que vienen de Ventas de almacén toman los días de crédito vigentes del cliente.
+    return meses.flatMap((m) => (m.documentos || []).map((d) => calcDoc({ ...d, cliente: nombres.get(d.clienteId) || d.cliente, ...(d.ventaId && credito.get(d.clienteId) !== "" && credito.get(d.clienteId) != null ? { diasCredito: Number(credito.get(d.clienteId)) || 0 } : {}) }, hoy)));
+  }, [meses, clientes, hoy]);
+  // Ventas de almacén (pestaña "Ventas") -> documentos por cobrar, automático y sin duplicar.
+  const sync = useMemo(() => (clientesListos && mesesListos && ventasListas ? sincronizarVentasAlmacen(meses, ventasAlm, clientes, getUsername()) : null), [clientesListos, mesesListos, ventasListas, meses, ventasAlm, clientes]);
+  useEffect(() => { if (sync && sync.meses !== meses) setMeses(sync.meses); }, [sync]); // eslint-disable-line react-hooks/exhaustive-deps
+  const encabezado = (
+    <header style={sx.header} className="noprint">
+      <div>
+        <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontWeight: 600, fontSize: 15 }}>Cuentas por cobrar</div>
+        <div style={{ fontSize: 11, color: T.muted, letterSpacing: "0.04em", textTransform: "uppercase" }}>{{ reporte: "Reporte", documentos: "Documentos y abonos", clientes: "Clientes", rentas: "Rentas", regalias: "Regalías" }[tab]}</div>
+      </div>
+      <AccountMenu onCerrarSesion={onCerrarSesion} />
+    </header>
+  );
+  if (!clientesListos || !mesesListos || !ventasListas) return <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>{encabezado}<main style={sx.main}><div style={sx.empty}>Cargando cuentas por cobrar…</div></main></div>;
+
+  // ---- operaciones ----
+  const cambiarDoc = (docId, fn) => setMeses((p) => p.map((m) => ((m.documentos || []).some((d) => d.id === docId) ? { ...m, documentos: m.documentos.map((d) => (d.id === docId ? fn(d) : d)) } : m)));
+  const agregarDocs = (nuevos) => setMeses((p) => {
+    let sig = p;
+    for (const mes of [...new Set(nuevos.map((d) => d.fecha.slice(0, 7)))]) {
+      const lista = nuevos.filter((d) => d.fecha.slice(0, 7) === mes);
+      sig = sig.some((m) => m.id === mes) ? sig.map((m) => (m.id === mes ? { ...m, documentos: [...m.documentos, ...lista] } : m)) : [...sig, { id: mes, mes, documentos: lista }];
+    }
+    return sig;
+  });
+  const agregarDoc = (doc) => agregarDocs([doc]);
+  const quitarDoc = (d) => {
+    if (!window.confirm(`¿Eliminar el documento ${d.oc} de ${d.cliente}${d.abonos?.length ? ` y sus ${d.abonos.length} abonos` : ""}? No se puede deshacer.`)) return;
+    setMeses((p) => p.map((m) => ((m.documentos || []).some((x) => x.id === d.id) ? { ...m, documentos: m.documentos.filter((x) => x.id !== d.id) } : m)));
+  };
+  const guardarDoc = () => {
+    const imp = tesNum(nuevoDoc.importe), cli = clientes.find((c) => c.id === nuevoDoc.clienteId);
+    if (!cli || !nuevoDoc.fecha || !(imp > 0) || !(Number(nuevoDoc.oc) > 0)) { window.alert("Elige el cliente y pon OC, fecha e importe."); return; }
+    agregarDoc({ id: `cxd-${Date.now()}`, oc: Number(nuevoDoc.oc), fecha: nuevoDoc.fecha, clienteId: cli.id, cliente: cli.nombre, importe: imp, tipo: nuevoDoc.tipo || cli.tipo || "", formaPago: nuevoDoc.formaPago || "", diasCredito: Number(nuevoDoc.diasCredito) || 0, nota: nuevoDoc.nota.trim(), abonos: [], creadoEn: new Date().toISOString(), creadoPor: getUsername() });
+    setNuevoDoc(null);
+  };
+  const guardarAbono = (d) => {
+    const imp = tesNum(abonando.importe);
+    if (!(imp > 0) || !abonando.fecha) { window.alert("Pon la fecha y el importe del abono."); return; }
+    if (imp > d.porCobrar + 0.004) { window.alert(`El abono no puede ser mayor a lo que falta por cobrar (${aiMoney(d.porCobrar)}).`); return; }
+    cambiarDoc(d.id, (x) => ({ ...x, abonos: [...(x.abonos || []), { id: `cxa-${Date.now()}`, fecha: abonando.fecha, importe: imp, glosa: abonando.glosa || "", folioSistema: (abonando.folioSistema || "").trim(), registradoPor: getUsername() }] }));
+    setAbonando(null);
+  };
+  const quitarAbono = (d, a) => { if (window.confirm(`¿Eliminar el abono de ${aiMoney(a.importe)} del ${fechaCorta(a.fecha)}?`)) cambiarDoc(d.id, (x) => ({ ...x, abonos: x.abonos.filter((y) => y.id !== a.id) })); };
+  // ---- datos del reporte y de la lista ----
+  const base = docs.filter((d) => (!filtroTipo || d.tipo === filtroTipo));
+  const tot = totalesCxc(base);
+  const porCliente = resumenPorCliente(base);
+  const tramos = antiguedadCxc(base);
+  const q = busca.trim().toLowerCase();
+  const lista = docs
+    .filter((d) => (!filtroTipo || d.tipo === filtroTipo) && (!filtroCliente || d.clienteId === filtroCliente))
+    .filter((d) => (filtroEstado === "todos" ? true : filtroEstado === "pagados" ? d.estado === "Pagado" : filtroEstado === "vencidos" ? d.estado === "Vencido" : d.estado !== "Pagado"))
+    .filter((d) => !q || `${d.oc} ${d.cliente} ${d.nota || ""} ${d.tipo || ""}`.toLowerCase().includes(q))
+    .sort((a, b) => a.vence.localeCompare(b.vence) || a.oc - b.oc);
+  const celdaNum = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+  const abrirNuevoDoc = () => setNuevoDoc({ oc: String(siguienteOC(docs)), fecha: hoy, clienteId: filtroCliente || "", importe: "", tipo: "", formaPago: "", diasCredito: "", nota: "" });
+  const exportarReporte = () => exportarExcelConTitulo(`Cuentas por cobrar ${hoy}`, [
+    { titulo: "Cliente", valor: (c) => c.cliente }, { titulo: "Tipo", valor: (c) => c.tipo }, { titulo: "Documentos abiertos", valor: (c) => c.docs },
+    { titulo: "Vencido", valor: (c) => c.vencido }, { titulo: "No vencido", valor: (c) => c.noVencido }, { titulo: "Total por cobrar", valor: (c) => c.total }, { titulo: "Días del más vencido", valor: (c) => c.masVencido },
+  ], porCliente);
+  const exportarDocs = () => exportarExcelConTitulo(`Documentos por cobrar ${hoy}`, [
+    { titulo: "OC", valor: (d) => d.oc }, { titulo: "Fecha de emisión", valor: (d) => d.fecha }, { titulo: "Cliente", valor: (d) => d.cliente }, { titulo: "Tipo", valor: (d) => d.tipo || "" },
+    { titulo: "Importe", valor: (d) => d.importe }, { titulo: "Forma de pago", valor: (d) => d.formaPago || "" }, { titulo: "Días de crédito", valor: (d) => d.diasCredito }, { titulo: "Vencimiento", valor: (d) => d.vence },
+    { titulo: "Días por vencer", valor: (d) => d.diasPorVencer }, { titulo: "Estado", valor: (d) => d.estado }, { titulo: "Abonado", valor: (d) => d.abonado }, { titulo: "Por cobrar", valor: (d) => d.porCobrar }, { titulo: "Último abono", valor: (d) => d.ultimoAbono },
+  ], lista);
+
+  const filtros = (
+    <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+      <TField label="Tipo"><select value={filtroTipo} onChange={(e) => setFiltroTipo(e.target.value)} className="sel" style={{ ...sx.sel, width: 190 }}><option value="">Todos</option>{TIPOS_CXC.map((t) => <option key={t} value={t}>{t}</option>)}</select></TField>
+      {tab === "documentos" && <>
+        <TField label="Cliente"><select value={filtroCliente} onChange={(e) => { setFiltroCliente(e.target.value); setLimite(100); }} className="sel" style={{ ...sx.sel, width: 260 }}><option value="">Todos</option>{[...clientes].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></TField>
+        <TField label="Estado"><select value={filtroEstado} onChange={(e) => { setFiltroEstado(e.target.value); setLimite(100); }} className="sel" style={{ ...sx.sel, width: 150 }}><option value="abiertos">Por cobrar</option><option value="vencidos">Vencidos</option><option value="pagados">Pagados</option><option value="todos">Todos</option></select></TField>
+        <TField label="Buscar"><input value={busca} onChange={(e) => { setBusca(e.target.value); setLimite(100); }} placeholder="OC, cliente, nota…" className="sel" style={{ ...sx.sel, width: 200 }} /></TField>
+      </>}
+    </div>
+  );
+
+  return (
+    <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+      {encabezado}
+      <main style={sx.main}>
+        <div style={sx.h1row}>
+          <h1 style={sx.h1}>Cuentas por cobrar</h1>
+          {tab === "documentos" && !nuevoDoc && <button onClick={abrirNuevoDoc} className="actbtn" style={{ ...sx.actbtn, background: T.brand }}>+ Documento</button>}
+        </div>
+        {sync && sync.sinCliente.length > 0 && (
+          <div style={{ ...sx.repCard, marginBottom: 14, borderColor: T.warn, fontSize: 12.5 }}>
+            <strong style={{ color: T.warn }}>{sync.sinCliente.reduce((s, c) => s + c.n, 0)} ventas de almacén ({aiMoney(sync.sinCliente.reduce((s, c) => s + c.total, 0))}) todavía no están aquí</strong> porque su cliente no está registrado en Administración › Clientes: {sync.sinCliente.slice(0, 8).map((c) => c.nombre).join(", ")}{sync.sinCliente.length > 8 ? ` y ${sync.sinCliente.length - 8} más` : ""}. Al registrarlos pasan solos.
+          </div>
+        )}
+        <div style={{ display: "inline-flex", background: "#fff", border: `1px solid ${T.line}`, borderRadius: 9, padding: 3, gap: 2, marginBottom: 14 }}>
+          {[["reporte", "Reporte"], ["documentos", "Documentos"], ["clientes", "Clientes"], ["rentas", "Rentas"], ["regalias", "Regalías"]].map(([k, l]) => (
+            <button key={k} onClick={() => setTab(k)} style={{ padding: "6px 13px", borderRadius: 6, border: "none", cursor: "pointer", fontFamily: "inherit", fontSize: 12, fontWeight: 600, background: tab === k ? T.ink : "transparent", color: tab === k ? "#fff" : T.muted }}>{l}</button>
+          ))}
+        </div>
+
+        {tab === "reporte" && (
+          <>
+            {filtros}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12, marginBottom: 14 }}>
+              {[["Por cobrar", tot.total, T.brand], ["Vencido", tot.vencido, T.bad], ["No vencido", tot.noVencido, T.warn]].map(([t, v, c]) => (
+                <div key={t} style={sx.repCard}>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.05em" }}>{t}</div>
+                  <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 28, fontWeight: 700, color: c, marginTop: 2 }}>{aiMoney(v)}</div>
+                </div>
+              ))}
+              <div style={sx.repCard}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: T.muted, textTransform: "uppercase", letterSpacing: "0.05em" }}>Documentos abiertos</div>
+                <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 28, fontWeight: 700, marginTop: 2 }}>{tot.abiertos}</div>
+              </div>
+            </div>
+            <div style={{ ...sx.repCard, marginBottom: 14 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 8 }}>Antigüedad</div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: 10 }}>
+                {tramos.map((t, i) => (
+                  <div key={t.nombre} style={{ background: T.paper, borderRadius: 10, padding: "8px 12px" }}>
+                    <div style={{ fontSize: 11.5, color: T.muted }}>{t.nombre}</div>
+                    <div style={{ fontWeight: 700, color: i === 0 ? T.warn : T.bad }}>{aiMoney(t.importe)}</div>
+                    <div style={{ fontSize: 11, color: T.muted }}>{t.docs} documento{t.docs === 1 ? "" : "s"}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            {porCliente.length === 0 ? <div style={sx.empty}>{docs.length ? "No hay nada por cobrar con ese filtro." : 'Todavía no hay documentos. Da de alta clientes en "Clientes" y registra documentos en "Documentos".'}</div> : (
+              <div style={{ ...sx.repCard, overflowX: "auto" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                  <div style={{ fontWeight: 700, fontSize: 14 }}>Importe por cobrar por cliente</div>
+                  <button onClick={exportarReporte} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Exportar Excel</button>
+                </div>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 720 }}>
+                  <thead><tr style={{ color: T.muted, fontSize: 11, textAlign: "left" }}><th style={{ padding: "6px 8px" }}>Cliente</th><th>Tipo</th><th style={celdaNum}>Docs</th><th style={celdaNum}>Vencido</th><th style={celdaNum}>No vencido</th><th style={celdaNum}>Total</th><th style={celdaNum}>Más vencido</th></tr></thead>
+                  <tbody>
+                    {porCliente.map((c) => (
+                      <tr key={c.clave} onClick={() => { setFiltroCliente(String(c.clave)); setFiltroEstado("abiertos"); setTab("documentos"); }} className="rowbtn" style={{ borderTop: `1px solid ${T.lineSoft}`, cursor: "pointer" }}>
+                        <td style={{ padding: "7px 8px", fontWeight: 600 }}>{c.cliente}</td>
+                        <td style={{ color: T.muted, fontSize: 11.5 }}>{c.tipo}</td>
+                        <td style={celdaNum}>{c.docs}</td>
+                        <td style={{ ...celdaNum, color: c.vencido ? T.bad : T.muted }}>{c.vencido ? aiMoney(c.vencido) : "—"}</td>
+                        <td style={{ ...celdaNum, color: c.noVencido ? T.warn : T.muted }}>{c.noVencido ? aiMoney(c.noVencido) : "—"}</td>
+                        <td style={{ ...celdaNum, fontWeight: 700 }}>{aiMoney(c.total)}</td>
+                        <td style={{ ...celdaNum, color: c.masVencido ? T.bad : T.muted }}>{c.masVencido ? `${c.masVencido} días` : "—"}</td>
+                      </tr>
+                    ))}
+                    <tr style={{ borderTop: `2px solid ${T.line}`, fontWeight: 700 }}><td style={{ padding: "8px" }}>Total general</td><td /><td style={celdaNum}>{tot.abiertos}</td><td style={{ ...celdaNum, color: T.bad }}>{aiMoney(tot.vencido)}</td><td style={{ ...celdaNum, color: T.warn }}>{aiMoney(tot.noVencido)}</td><td style={celdaNum}>{aiMoney(tot.total)}</td><td /></tr>
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "documentos" && (
+          <>
+            {nuevoDoc && (
+              <div style={{ ...sx.repCard, display: "grid", gap: 10, marginBottom: 14 }}>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>Nuevo documento por cobrar</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10 }}>
+                  <TField label="Cliente"><select value={nuevoDoc.clienteId} onChange={(e) => { const c = clientes.find((x) => x.id === e.target.value); setNuevoDoc((p) => ({ ...p, clienteId: e.target.value, tipo: c ? c.tipo || "" : "", diasCredito: c && c.diasCredito != null && c.diasCredito !== "" ? String(c.diasCredito) : p.diasCredito })); }} className="sel" style={sx.sel}><option value="">Selecciona</option>{[...clientes].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select></TField>
+                  <TField label="OC"><input value={nuevoDoc.oc} onChange={(e) => setNuevoDoc((p) => ({ ...p, oc: soloDigitos(e.target.value) }))} inputMode="numeric" className="sel" style={sx.sel} /></TField>
+                  <TField label="Fecha de emisión"><input type="date" value={nuevoDoc.fecha} onChange={(e) => setNuevoDoc((p) => ({ ...p, fecha: e.target.value }))} className="sel" style={sx.sel} /></TField>
+                  <TField label="Importe a cobrar"><input value={nuevoDoc.importe} onChange={(e) => setNuevoDoc((p) => ({ ...p, importe: limpiarMonto(e.target.value) }))} inputMode="decimal" placeholder="$0.00" className="sel" style={sx.sel} /></TField>
+                  <TField label="Días de crédito (0 = contado)"><input value={nuevoDoc.diasCredito} onChange={(e) => setNuevoDoc((p) => ({ ...p, diasCredito: soloDigitos(e.target.value).slice(0, 3) }))} inputMode="numeric" placeholder="0" className="sel" style={sx.sel} /></TField>
+                  <TField label="Tipo"><select value={nuevoDoc.tipo} onChange={(e) => setNuevoDoc((p) => ({ ...p, tipo: e.target.value }))} className="sel" style={sx.sel}><option value="">—</option>{TIPOS_CXC.map((t) => <option key={t} value={t}>{t}</option>)}</select></TField>
+                  <TField label="Forma de pago"><select value={nuevoDoc.formaPago} onChange={(e) => setNuevoDoc((p) => ({ ...p, formaPago: e.target.value }))} className="sel" style={sx.sel}><option value="">—</option>{FORMAS_PAGO.map((t) => <option key={t} value={t}>{t}</option>)}</select></TField>
+                  <TField label="Nota (opcional)"><input value={nuevoDoc.nota} onChange={(e) => setNuevoDoc((p) => ({ ...p, nota: e.target.value.slice(0, 200) }))} className="sel" style={sx.sel} /></TField>
+                </div>
+                <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                  <button onClick={() => setNuevoDoc(null)} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+                  <button onClick={guardarDoc} className="actbtn" style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>Guardar documento</button>
+                </div>
+              </div>
+            )}
+            {filtros}
+            {lista.length === 0 ? <div style={sx.empty}>{docs.length ? "No hay documentos con ese filtro." : 'Todavía no hay documentos. Usa "+ Documento".'}</div> : (
+              <div style={{ ...sx.repCard, overflowX: "auto" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, gap: 10, flexWrap: "wrap" }}>
+                  <div style={{ fontSize: 12.5, color: T.muted }}>{lista.length} documento{lista.length === 1 ? "" : "s"} · por cobrar <strong style={{ color: T.ink }}>{aiMoney(lista.reduce((s, d) => s + d.porCobrar, 0))}</strong></div>
+                  <button onClick={exportarDocs} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Exportar Excel</button>
+                </div>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: 900 }}>
+                  <thead><tr style={{ color: T.muted, fontSize: 11, textAlign: "left" }}><th style={{ padding: "6px 8px" }}>OC</th><th>Emisión</th><th>Cliente</th><th style={celdaNum}>Importe</th><th>Vence</th><th>Estado</th><th style={celdaNum}>Abonado</th><th style={celdaNum}>Por cobrar</th><th /></tr></thead>
+                  <tbody>
+                    {lista.slice(0, limite).map((d) => (
+                      <Fragment key={d.id}>
+                        <tr style={{ borderTop: `1px solid ${T.lineSoft}` }}>
+                          <td style={{ padding: "7px 8px", fontWeight: 600 }}>{d.oc}</td>
+                          <td>{fechaCorta(d.fecha)}</td>
+                          <td title={d.nota || ""}>{d.cliente}{d.concepto ? <span style={{ color: T.brand, fontSize: 11, fontWeight: 700 }}> · {d.concepto === "RENTA" ? "Renta" : "Regalías"} {d.periodo}</span> : d.tipo ? <span style={{ color: T.muted, fontSize: 11 }}> · {d.tipo}</span> : null}</td>
+                          <td style={celdaNum}>{aiMoney(d.importe)}</td>
+                          <td>{fechaCorta(d.vence)} <span style={{ color: d.estado === "Vencido" ? T.bad : T.muted, fontSize: 11 }}>· {textoDiasCxc(d)}</span></td>
+                          <td>{chipCxc(d.estado)}</td>
+                          <td style={celdaNum}>{d.abonado ? aiMoney(d.abonado) : "—"}</td>
+                          <td style={{ ...celdaNum, fontWeight: 700 }}>{aiMoney(d.porCobrar)}</td>
+                          <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                            {d.estado !== "Pagado" && <button onClick={() => { setAbonando({ docId: d.id, fecha: hoy, importe: String(d.porCobrar), glosa: d.formaPago || "", folioSistema: "" }); setAbierto(d.id); }} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "4px 10px", background: T.brand }}>Abonar</button>}{" "}
+                            <button onClick={() => setAbierto(abierto === d.id ? null : d.id)} title="Ver abonos" style={{ background: "none", border: "none", cursor: "pointer", color: T.muted, padding: 2, verticalAlign: "middle" }}><Ico name={abierto === d.id ? "ChevronUp" : "ChevronDown"} size={15} /></button>
+                          </td>
+                        </tr>
+                        {abierto === d.id && (
+                          <tr><td colSpan={9} style={{ background: T.paper, padding: "10px 14px" }}>
+                            <div style={{ display: "grid", gap: 8 }}>
+                              <div style={{ fontSize: 12, color: T.muted }}>Crédito {d.diasCredito} días ({d.condicion}){d.formaPago ? ` · ${d.formaPago}` : ""}{d.nota ? ` · ${d.nota}` : ""}{d.ultimoAbono ? ` · último abono ${fechaCorta(d.ultimoAbono)}` : ""}</div>
+                              {(d.abonos || []).length === 0 && <div style={{ fontSize: 12, color: T.muted }}>Sin abonos todavía.</div>}
+                              {(d.abonos || []).slice().sort((a, b) => a.fecha.localeCompare(b.fecha)).map((a) => (
+                                <div key={a.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: 12.5 }}>
+                                  <span>{fechaCorta(a.fecha)}{a.glosa ? ` · ${a.glosa}` : ""}{a.folioSistema ? ` · folio ${a.folioSistema}` : ""}</span>
+                                  <span><strong style={{ color: T.ok }}>{aiMoney(a.importe)}</strong> <button onClick={() => quitarAbono(d, a)} title="Eliminar abono" style={{ background: "none", border: "none", color: T.bad, cursor: "pointer", fontSize: 15, lineHeight: 1 }}>×</button></span>
+                                </div>
+                              ))}
+                              {abonando && abonando.docId === d.id && (
+                                <div style={{ display: "flex", gap: 10, alignItems: "flex-end", flexWrap: "wrap", borderTop: `1px solid ${T.line}`, paddingTop: 8 }}>
+                                  <TField label="Fecha del abono"><input type="date" value={abonando.fecha} onChange={(e) => setAbonando((p) => ({ ...p, fecha: e.target.value }))} className="sel" style={{ ...sx.sel, width: 160 }} /></TField>
+                                  <TField label="Importe"><input value={abonando.importe} onChange={(e) => setAbonando((p) => ({ ...p, importe: limpiarMonto(e.target.value) }))} inputMode="decimal" className="sel" style={{ ...sx.sel, width: 130 }} /></TField>
+                                  <TField label="Forma de pago"><select value={abonando.glosa} onChange={(e) => setAbonando((p) => ({ ...p, glosa: e.target.value }))} className="sel" style={{ ...sx.sel, width: 210 }}><option value="">—</option>{FORMAS_PAGO.map((t) => <option key={t} value={t}>{t}</option>)}</select></TField>
+                                  <TField label="Folio sistema (opcional)"><input value={abonando.folioSistema || ""} onChange={(e) => setAbonando((p) => ({ ...p, folioSistema: e.target.value.slice(0, 30) }))} className="sel" style={{ ...sx.sel, width: 140 }} /></TField>
+                                  <button onClick={() => setAbonando(null)} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Cancelar</button>
+                                  <button onClick={() => guardarAbono(d)} className="actbtn" style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>Registrar abono</button>
+                                </div>
+                              )}
+                              <div><button onClick={() => quitarDoc(d)} style={{ background: "none", border: "none", color: T.bad, cursor: "pointer", fontSize: 12, fontWeight: 600, padding: 0 }}>Eliminar documento</button></div>
+                            </div>
+                          </td></tr>
+                        )}
+                      </Fragment>
+                    ))}
+                  </tbody>
+                </table>
+                {lista.length > limite && <div style={{ textAlign: "center", paddingTop: 10 }}><button onClick={() => setLimite((n) => n + 200)} className="actbtn" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Mostrar más ({lista.length - limite})</button></div>}
+              </div>
+            )}
+          </>
+        )}
+
+        {(tab === "rentas" || tab === "regalias") && <CxcCobrosMensuales concepto={tab === "rentas" ? "RENTA" : "REGALIAS"} clientes={clientes} docs={docs} hoy={hoy} agregarDocs={agregarDocs} />}
+
+        {tab === "clientes" && (
+          <>
+            {clientes.length === 0 ? <div style={sx.empty}>Todavía no hay clientes. Se dan de alta en Administración › Clientes.</div> : (
+              <div style={{ display: "grid", gap: 8 }}>
+                {[...clientes].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((c) => {
+                  const mios = docs.filter((d) => d.clienteId === c.id);
+                  const deuda = mios.reduce((s, d) => s + d.porCobrar, 0);
+                  return (
+                    <div key={c.id} style={{ ...sx.repCard, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 13.5 }}>{c.nombre} <span style={{ fontSize: 11, color: T.muted, fontWeight: 500 }}>· {c.tipo || "sin tipo"}{c.diasCredito !== "" && c.diasCredito != null ? ` · crédito ${c.diasCredito} días` : ""}</span></div>
+                        <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>{c.cuenta ? `${c.banco ? `${c.banco} ` : ""}${c.cuenta.length === 18 ? "CLABE" : "cuenta"} ${c.cuenta}` : "Sin cuenta bancaria"} · {mios.length} documento{mios.length === 1 ? "" : "s"}</div>
+                      </div>
+                      <span style={{ fontWeight: 700, color: deuda ? T.warn : T.muted }}>{aiMoney(deuda)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
+
+// Rentas y regalías: el cobro de cada mes por cliente. "Generar" lo convierte en un documento por cobrar (con su vencimiento y abonos).
+//   Renta: monto mensual fijo del cliente.  Regalías: venta total del mes de su sucursal (Ventas de sucursales) × su %.
+function CxcCobrosMensuales({ concepto, clientes, docs, hoy, agregarDocs }) {
+  const esRenta = concepto === "RENTA";
+  const [mes, setMes] = useState(esRenta ? hoy.slice(0, 7) : mesAnteriorDe(hoy));
+  const [ventas, setVentas] = useState(null); // filas de Ventas de sucursales del mes (solo regalías)
+  const [errorVentas, setErrorVentas] = useState("");
+  const [manual, setManual] = useState({}); // venta capturada a mano por cliente
+  useEffect(() => { setManual({}); }, [mes, concepto]);
+  useEffect(() => {
+    if (esRenta || !mes) return;
+    let cancelado = false;
+    setVentas(null); setErrorVentas("");
+    apiFetch(`/api/ventas-sucursales?desde=${primerDiaMes(mes)}&hasta=${ultimoDiaMes(mes)}`)
+      .then((r) => r.json().then((d) => { if (!r.ok) throw new Error(d?.error || "No se pudieron cargar las ventas"); return d; }))
+      .then((d) => { if (!cancelado) setVentas(d.filas || []); })
+      .catch((e) => { if (!cancelado) { setVentas([]); setErrorVentas(e.message); } });
+    return () => { cancelado = true; };
+  }, [mes, esRenta]);
+  const filas = clientes
+    .filter((c) => (esRenta ? Number(c.rentaMensual) > 0 : Number(c.regaliaPct) > 0))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+    .map((c) => {
+      const doc = cobroGenerado(docs, c.id, concepto, mes);
+      const venta = esRenta ? null : manual[c.id] != null ? tesNum(manual[c.id]) : c.sucursalVentas && ventas ? ventaDelMes(ventas, c.sucursalVentas) : 0;
+      const importe = esRenta ? Number(c.rentaMensual) : regaliaDe(venta, c.regaliaPct);
+      return { c, doc, venta, importe };
+    });
+  const pendientes = filas.filter((f) => !f.doc && f.importe > 0);
+  const generar = (lista) => {
+    if (!lista.length) return;
+    let oc = siguienteOC(docs);
+    agregarDocs(lista.map(({ c, venta, importe }) => ({
+      id: `cxd-${Date.now()}-${oc}`, oc: oc++, fecha: esRenta ? primerDiaMes(mes) : ultimoDiaMes(mes), clienteId: c.id, cliente: c.nombre, importe,
+      tipo: c.tipo || "", formaPago: "", diasCredito: Number(c.diasCredito) || 0, concepto, periodo: mes,
+      nota: esRenta ? `Renta ${mes}` : `Regalías ${mes}: venta ${aiMoney(venta)} × ${c.regaliaPct}%`, abonos: [], creadoEn: new Date().toISOString(), creadoPor: getUsername(),
+    })));
+  };
+  const celdaNum = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
+  const total = filas.reduce((s, f) => s + f.importe, 0);
+  return (
+    <>
+      <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+        <TField label={esRenta ? "Mes de la renta" : "Mes de las ventas"}><input type="month" value={mes} onChange={(e) => setMes(e.target.value)} className="sel" style={{ ...sx.sel, width: 170 }} /></TField>
+        <button onClick={() => generar(pendientes)} disabled={!pendientes.length} className="actbtn" style={{ ...sx.actbtn, background: pendientes.length ? T.ink : T.line, color: pendientes.length ? "#fff" : T.muted, cursor: pendientes.length ? "pointer" : "not-allowed" }}>Generar {pendientes.length} cobro{pendientes.length === 1 ? "" : "s"} pendiente{pendientes.length === 1 ? "" : "s"}</button>
+      </div>
+      {errorVentas && <div style={{ background: "#FBE7E5", color: T.bad, borderRadius: 10, padding: "10px 14px", fontSize: 12.5, marginBottom: 12 }}>{errorVentas}</div>}
+      {filas.length === 0 ? <div style={sx.empty}>{esRenta ? "Ningún cliente tiene renta mensual. Se define en Administración › Clientes." : "Ningún cliente tiene % de regalías. Se define en Administración › Clientes."}</div> : (
+        <div style={{ ...sx.repCard, overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5, minWidth: esRenta ? 560 : 860 }}>
+            <thead><tr style={{ color: T.muted, fontSize: 11, textAlign: "left" }}><th style={{ padding: "6px 8px" }}>Cliente</th>{!esRenta && <><th style={celdaNum}>Venta del mes</th><th style={celdaNum}>%</th></>}<th style={celdaNum}>{esRenta ? "Renta" : "Regalías"}</th><th>Estado</th><th /></tr></thead>
+            <tbody>
+              {filas.map(({ c, doc, venta, importe }) => (
+                <tr key={c.id} style={{ borderTop: `1px solid ${T.lineSoft}` }}>
+                  <td style={{ padding: "7px 8px", fontWeight: 600 }}>{c.nombre}{!esRenta && !c.sucursalVentas && <div style={{ fontSize: 11, color: T.warn, fontWeight: 500 }}>Sin sucursal vinculada (Administración › Clientes); captura la venta a mano.</div>}</td>
+                  {!esRenta && <>
+                    <td style={celdaNum}>{doc ? aiMoney(venta) : <input value={manual[c.id] != null ? manual[c.id] : ventas == null ? "" : String(venta || "")} onChange={(e) => setManual((p) => ({ ...p, [c.id]: limpiarMonto(e.target.value) }))} inputMode="decimal" placeholder={ventas == null && c.sucursalVentas ? "Cargando…" : "$0.00"} className="sel" style={{ ...sx.sel, width: 130, textAlign: "right", padding: "5px 8px" }} />}</td>
+                    <td style={celdaNum}>{c.regaliaPct}%</td>
+                  </>}
+                  <td style={{ ...celdaNum, fontWeight: 700 }}>{aiMoney(doc ? doc.importe : importe)}</td>
+                  <td>{doc ? <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>{chipCxc(doc.estado)}<span style={{ fontSize: 11, color: T.muted }}>OC {doc.oc}{doc.porCobrar > 0 && doc.porCobrar < doc.importe ? ` · falta ${aiMoney(doc.porCobrar)}` : ""}</span></span> : <span style={{ fontSize: 11.5, color: T.muted }}>Pendiente de generar</span>}</td>
+                  <td style={{ textAlign: "right" }}>{!doc && <button onClick={() => generar([{ c, venta, importe }])} disabled={!(importe > 0)} className="actbtn" style={{ ...sx.actbtn, fontSize: 11, padding: "4px 10px", background: importe > 0 ? T.brand : T.line, color: importe > 0 ? "#fff" : T.muted, cursor: importe > 0 ? "pointer" : "not-allowed" }}>Generar cobro</button>}</td>
+                </tr>
+              ))}
+              <tr style={{ borderTop: `2px solid ${T.line}`, fontWeight: 700 }}><td style={{ padding: "8px" }}>Total del mes</td>{!esRenta && <><td /><td /></>}<td style={celdaNum}>{aiMoney(total)}</td><td /><td /></tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
   );
 }

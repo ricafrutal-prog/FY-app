@@ -112,7 +112,7 @@ export default function Pendientes({ onIrAProcesos }) {
         <h1 style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 26, fontWeight: 600, letterSpacing: "-0.02em", margin: 0, color: C.ink }}>Pendientes</h1>
         {!nuevo && <button onClick={() => setNuevo(true)} style={{ ...boton(C.brand), display: "inline-flex", alignItems: "center", gap: 6 }}><Plus size={15} /> Nuevo pendiente</button>}
       </div>
-      <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 18 }}>Tus notas personales: solo tú las ves. Cada pendiente es un hilo al que puedes seguir agregándole comentarios.</div>
+      <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 18 }}>Tus notas personales solo tú las ves y cada pendiente es un hilo al que puedes seguir agregándole comentarios.</div>
       {error && <div style={{ color: C.bad, fontSize: 12.5, marginBottom: 10 }}>{error}</div>}
       {nuevo && (
         <NuevoHilo
