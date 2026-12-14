@@ -89,6 +89,19 @@ const COLLECTIONS = new Set([
 ]);
 // Nóminas: mismo acceso que Tesorería (nivel alto y medio). El nivel medio puede capturar y
 // guardar borradores, pero no tocar una semana ya finalizada ni borrarla.
+// Cotizaciones: capturan los administradores y Jesús; SOLO los dueños pueden autorizarlas, rechazarlas o reabrirlas
+// (cambiar "estado" o "autorizacion"). Mismo criterio que AUTORIZAN_COT en el frontend.
+const ESTADO_COT_PEND = "Pendiente de autorización";
+async function revisarAutorizacionCotizacion(req, res, previo) {
+  const item = req.body || {};
+  const estadoNuevo = item.estado || ESTADO_COT_PEND, estadoPrev = previo ? (previo.estado || ESTADO_COT_PEND) : ESTADO_COT_PEND;
+  const authNueva = JSON.stringify(item.autorizacion ?? null), authPrev = JSON.stringify(previo?.autorizacion ?? null);
+  if ((estadoNuevo !== estadoPrev || authNueva !== authPrev) && !DUENOS.has(req.user?.username)) {
+    res.status(403).json({ error: "Solo quien autoriza puede cambiar el estado de una cotización." });
+    return false;
+  }
+  return true;
+}
 const NOMINAS_COLECCIONES = new Set(["nominas_semanas"]);
 // Bancos: lo ven y capturan los niveles alto y medio. El nivel medio puede importar y clasificar movimientos, pero no borrar nada.
 const BANCOS_COLECCIONES = new Set(["bancos_cuentas", "bancos_movimientos", "cxc_clientes", "cxc_documentos", "proveedores", "ventas_almacen"]); // Bancos, Cuentas por cobrar y Proveedores comparten permisos
@@ -499,6 +512,7 @@ app.post("/api/collections/:name", requireAuth, checkCollection, checkCollection
   const item = req.body;
   if (item == null || item.id == null) return res.status(400).json({ error: "El item necesita un id" });
   if (req.params.name === "salidas" && item.estado === "anulado") return res.status(403).json({ error: "Una entrega nueva no se puede crear anulada." });
+  if (req.params.name === "cotizaciones_almacen" && !(await revisarAutorizacionCotizacion(req, res, await getItem("cotizaciones_almacen", item.id)))) return;
   if (req.user.role === "sucursal") {
     if (SUCURSAL_PERMISOS[req.params.name] === "ro") return res.status(403).json({ error: "No puedes agregar esto — pídele a tu administrador." });
     item.sucursal = req.user.sucursal; // no puede capturar a nombre de otra sucursal
@@ -525,6 +539,7 @@ app.put("/api/collections/:name/:id", requireAuth, checkCollection, checkCollect
     item.sucursal = req.user.sucursal;
     item.capturadoPor = req.user.username;
   }
+  if (req.params.name === "cotizaciones_almacen" && !(await revisarAutorizacionCotizacion(req, res, await getItem("cotizaciones_almacen", req.params.id)))) return;
   if (req.params.name === "salidas") { // anular una entrega de efectivo: solo dueños, desde "finalizado", y ya no se puede cambiar
     const ya = await getItem("salidas", req.params.id);
     if (ya && ya.estado === "anulado") return res.status(403).json({ error: "Una entrega anulada ya no se puede modificar." });

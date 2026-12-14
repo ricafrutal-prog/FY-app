@@ -15001,7 +15001,13 @@ function AlmVacio({ titulo, children }) {
 const cotFiltroOscuro = () => (document.documentElement.classList.contains("fy-dark") ? "invert(1) hue-rotate(180deg) contrast(0.85)" : undefined);
 const cotZoomCompacto = () => (document.documentElement.classList.contains("fy-compacta") ? 0.9 : undefined);
 const ESTADO_COT = "Pendiente de autorización";
-const VIGENCIA_COT_DIAS = 7;
+const ESTADO_COT_OK = "Autorizada";
+const ESTADO_COT_NO = "Rechazada";
+// Quién puede autorizar o rechazar una cotización. Los demás solo capturan. El servidor aplica la misma
+// regla (AUTORIZAN_COTIZACIONES en server.js): para cambiar quién autoriza, edita las dos listas.
+const AUTORIZAN_COT = ["administrador_ricardo", "administrador_ramiro", "administrador_carlos"];
+const estadoCot = (c) => c.estado || ESTADO_COT;
+const colorEstadoCot = (c) => (estadoCot(c) === ESTADO_COT_OK ? { color: T.ok, bg: T.okSoft } : estadoCot(c) === ESTADO_COT_NO ? { color: T.bad, bg: T.badSoft } : { color: T.warn, bg: T.warnSoft });
 // Cotizaciones del formato anterior (proveedor + productos) se leen como renglones de tienda.
 const itemsCot = (c) => (Array.isArray(c.items) ? c.items : c.producto || c.descripcion ? [{ cantidad: c.cantidad, tienda: c.proveedor, producto: c.producto || c.descripcion, precio: c.precio }] : []).map((it) => ({
   cantidad: it.cantidad, tienda: it.tienda ?? c.proveedor ?? "", descripcion: it.descripcion ?? it.producto ?? "", precio: it.precio, enlace: it.enlace || "",
@@ -15011,16 +15017,17 @@ const importeCot = (it) => (Number(it.cantidad) || 1) * (Number(it.precio) || 0)
 // Precio unitario: respeta hasta 4 decimales (los importes van a 2).
 const valPesosU = (n) => (n == null || n === "" ? "—" : Number(n).toLocaleString("es-MX", { style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 4 }));
 const fechaCot = (f) => (f ? valFechaLarga(f) : "sin fecha");
-const vigenciaCot = (c) => (c.fecha ? sumarDiasInvISO(c.fecha, VIGENCIA_COT_DIAS) : "");
 const enlaceValido = (u) => /^https?:\/\//i.test(String(u || "").trim());
 
 function AlmCotizaciones() {
   const [cots, setCots, listos] = usePersistedCollection("cotizaciones_almacen");
   const [form, setForm] = useState(null);
+  const [decision, setDecision] = useState(null); // { cot, accion: "autorizar" | "rechazar" | "reabrir" }
   const [rango, setRango] = useState(() => ({ desde: fechaLocalISO(), hasta: fechaLocalISO() })); // por default, hoy
   const [verTodo, setVerTodo] = useState(false);
   const [busca, setBusca] = useState("");
   const hoy = fechaLocalISO();
+  const puedeAutorizar = AUTORIZAN_COT.includes(getUsername());
   const catalogo = useMemo(() => {
     const uniq = (xs) => [...new Set(xs.filter(Boolean).map((x) => String(x).trim()))].sort((a, b) => a.localeCompare(b, "es"));
     return {
@@ -15041,6 +15048,12 @@ function AlmCotizaciones() {
   const siguienteOrden = cots.reduce((m, c) => Math.max(m, Number(c.orden) || 0), 0) + 1;
   const guardar = (c) => { setCots((prev) => (prev.some((x) => x.id === c.id) ? prev.map((x) => (x.id === c.id ? c : x)) : [...prev, c])); setForm(null); if (!verTodo && (c.fecha < rango.desde || c.fecha > rango.hasta)) setRango({ desde: c.fecha, hasta: c.fecha }); };
   const eliminar = (c) => { if (window.confirm(`¿Eliminar la cotización No. ${c.orden ?? "—"} (${compraCot(c)}) del ${fechaCot(c.fecha)}?`)) setCots((prev) => prev.filter((x) => x.id !== c.id)); };
+  const decidir = (c, accion, motivo) => {
+    const estado = accion === "autorizar" ? ESTADO_COT_OK : accion === "rechazar" ? ESTADO_COT_NO : ESTADO_COT;
+    const autorizacion = accion === "reabrir" ? null : { por: getUsername(), fecha: new Date().toISOString(), motivo: (motivo || "").trim() };
+    setCots((prev) => prev.map((x) => (x.id === c.id ? { ...x, estado, autorizacion } : x)));
+    setDecision(null);
+  };
   const unDia = rango.desde === rango.hasta;
   const esHoy = unDia && rango.desde === hoy;
   const textoPeriodo = esHoy ? "de hoy" : unDia ? `del ${valFechaLarga(rango.desde)}` : `del ${valFecha(rango.desde)} al ${valFechaLarga(rango.hasta)}`;
@@ -15052,6 +15065,7 @@ function AlmCotizaciones() {
 
   return (
     <div>
+      {decision && <AlmDecisionCot cot={decision.cot} accion={decision.accion} onConfirmar={(m) => decidir(decision.cot, decision.accion, m)} onCancelar={() => setDecision(null)} />}
       {form && <AlmFormCotizacion inicial={form} catalogo={catalogo} siguienteOrden={siguienteOrden} onGuardar={guardar} onCancelar={() => setForm(null)} />}
 
       <div className="noprint" style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "flex-end", marginBottom: 16 }}>
@@ -15075,7 +15089,7 @@ function AlmCotizaciones() {
       <div style={{ ...sx.cards4, marginBottom: 16 }}>
         <Metric big={String(visibles.length)} label="Cotizaciones" sub={verTodo ? "todas las fechas" : textoPeriodo} accent={T.brand} />
         <Metric big={String(nOpciones)} label="Opciones cotizadas" sub="tiendas comparadas" accent={T.ink} />
-        <Metric big={String(visibles.length)} label="Por autorizar" sub="pendientes de autorización" accent={T.warn} />
+        <Metric big={String(visibles.filter((c) => estadoCot(c) === ESTADO_COT).length)} label="Por autorizar" sub="pendientes de autorización" accent={T.warn} />
       </div>
 
       <div className="noprint" style={{ display: "flex", gap: 12, alignItems: "center", marginBottom: 10 }}>
@@ -15091,8 +15105,7 @@ function AlmCotizaciones() {
             const imps = items.map(importeCot).filter((n) => n > 0);
             const minImp = imps.length ? Math.min(...imps) : null;
             const hayComparacion = imps.length > 1;
-            const vence = vigenciaCot(c);
-            const vencida = !!vence && vence < hoy;
+            const hayPie = !!(c.observaciones || c.fechaCompra || c.factura || c.proveedor || (c.autorizacion && estadoCot(c) !== ESTADO_COT));
             return (
               <div key={c.id} style={{ background: T.card, border: `1px solid ${T.line}`, borderRadius: 12, overflow: "hidden" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 16px", flexWrap: "wrap", borderBottom: `1px solid ${T.line}` }}>
@@ -15102,9 +15115,13 @@ function AlmCotizaciones() {
                   {dato("Solicitud", c.solicitante)}
                   {dato("Plaza", c.plaza)}
                   <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                    <span title="El estado no se puede modificar" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, color: T.warn, background: T.warnSoft, padding: "4px 10px", borderRadius: 99, whiteSpace: "nowrap", cursor: "default", userSelect: "none" }}><Ico name="Lock" size={11} strokeWidth={2.4} />{ESTADO_COT}</span>
-                    <button className="actbtn" onClick={() => setForm(c)} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Editar</button>
-                    <button className="actbtn" onClick={() => eliminar(c)} style={{ ...sx.actbtn, background: "#fff", color: T.bad, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Eliminar</button>
+                    <span title="El estado solo lo cambia quien autoriza" style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11, fontWeight: 700, color: colorEstadoCot(c).color, background: colorEstadoCot(c).bg, padding: "4px 10px", borderRadius: 99, whiteSpace: "nowrap", cursor: "default", userSelect: "none" }}><Ico name="Lock" size={11} strokeWidth={2.4} />{estadoCot(c)}</span>
+                    {puedeAutorizar && estadoCot(c) === ESTADO_COT && <button className="actbtn" onClick={() => setDecision({ cot: c, accion: "autorizar" })} style={{ ...sx.actbtn, background: T.ok, color: "#fff", padding: "5px 12px" }}>Autorizar</button>}
+                    {puedeAutorizar && estadoCot(c) === ESTADO_COT && <button className="actbtn" onClick={() => setDecision({ cot: c, accion: "rechazar" })} style={{ ...sx.actbtn, background: "#fff", color: T.bad, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Rechazar</button>}
+                    {puedeAutorizar && estadoCot(c) !== ESTADO_COT && <button className="actbtn" onClick={() => setDecision({ cot: c, accion: "reabrir" })} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Regresar a pendiente</button>}
+                    {estadoCot(c) === ESTADO_COT && <button className="actbtn" onClick={() => setForm(c)} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Editar</button>}
+                    {estadoCot(c) === ESTADO_COT_OK && <button className="actbtn" onClick={() => setForm(c)} title="Capturar fecha de compra, factura y proveedor" style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Datos de compra</button>}
+                    {estadoCot(c) === ESTADO_COT && <button className="actbtn" onClick={() => eliminar(c)} style={{ ...sx.actbtn, background: "#fff", color: T.bad, border: `1px solid ${T.line}`, padding: "5px 10px" }}>Eliminar</button>}
                   </span>
                 </div>
                 <div style={{ overflowX: "auto" }}>
@@ -15130,13 +15147,13 @@ function AlmCotizaciones() {
                     </tbody>
                   </table>
                 </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", padding: "10px 16px", borderTop: `1px solid ${T.line}`, background: T.lineSoft }}>
+                {hayPie && <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 18px", alignItems: "center", padding: "10px 16px", borderTop: `1px solid ${T.line}`, background: T.lineSoft }}>
                   {c.observaciones && <span style={{ fontSize: 12, color: T.inkSoft, flexBasis: "100%" }}><strong style={{ fontWeight: 700 }}>Observaciones:</strong> {c.observaciones}</span>}
-                  <span style={{ fontSize: 12, color: vencida ? T.bad : T.muted }}>Precios válidos por {VIGENCIA_COT_DIAS} días · {vence ? <>{vencida ? "vencieron el" : "hasta el"} <strong>{valFechaLarga(vence)}</strong></> : "sin fecha de cotización"}</span>
                   {dato("Fecha de compra", c.fechaCompra ? valFechaLarga(c.fechaCompra) : "")}
                   {dato("Factura", c.factura)}
                   {dato("Proveedor", c.proveedor)}
-                </div>
+                  {c.autorizacion && estadoCot(c) !== ESTADO_COT && <span style={{ fontSize: 12, color: colorEstadoCot(c).color, flexBasis: "100%", fontWeight: 600 }}>{estadoCot(c) === ESTADO_COT_OK ? "Autorizada" : "Rechazada"} por {c.autorizacion.por} el {c.autorizacion.fecha ? valFechaLarga(String(c.autorizacion.fecha).slice(0, 10)) : "—"}{c.autorizacion.motivo ? <span style={{ fontWeight: 400, color: T.inkSoft }}> · {c.autorizacion.motivo}</span> : null}</span>}
+                </div>}
               </div>
             );
           })}
@@ -15146,15 +15163,47 @@ function AlmCotizaciones() {
   );
 }
 
+function AlmDecisionCot({ cot, accion, onConfirmar, onCancelar }) {
+  const [motivo, setMotivo] = useState("");
+  const [error, setError] = useState("");
+  const cfg = {
+    autorizar: { titulo: "Autorizar compra", boton: "Autorizar", color: T.ok, ayuda: "Nota (opcional), por ejemplo qué opción conviene comprar" },
+    rechazar: { titulo: "Rechazar cotización", boton: "Rechazar", color: T.bad, ayuda: "Motivo del rechazo (opcional)" },
+    reabrir: { titulo: "Regresar a pendiente", boton: "Regresar a pendiente", color: T.brand, ayuda: "" },
+  }[accion];
+  const confirmar = () => {
+    onConfirmar(motivo);
+  };
+  return createPortal(
+    <div onClick={onCancelar} style={{ position: "fixed", inset: 0, background: "rgba(22,22,27,.45)", zIndex: 70, display: "grid", placeItems: "center", padding: 20 }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label={cfg.titulo} style={{ filter: cotFiltroOscuro(), zoom: cotZoomCompacto(), background: T.card, borderRadius: 16, width: "min(460px, 100%)", padding: "20px 22px", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
+        <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 19, fontWeight: 600, marginBottom: 6 }}>{cfg.titulo}</div>
+        <div style={{ fontSize: 13, color: T.inkSoft, marginBottom: 12 }}>No. {cot.orden ?? "—"} · <strong>{compraCot(cot)}</strong>{accion === "reabrir" ? ". Volverá a quedar pendiente de autorización." : ""}</div>
+        {accion !== "reabrir" && (
+          <textarea value={motivo} onChange={(e) => { setMotivo(e.target.value); setError(""); }} placeholder={cfg.ayuda} rows={3} className="sel" style={{ ...sx.sel, width: "100%", boxSizing: "border-box", fontSize: 13, padding: "9px 10px", resize: "vertical" }} />
+        )}
+        {error && <div role="alert" style={{ marginTop: 10, fontSize: 12.5, color: T.bad, background: T.badSoft, padding: "8px 12px", borderRadius: 8 }}>{error}</div>}
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }}>
+          <button className="actbtn" onClick={onCancelar} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}`, padding: "9px 14px" }}>Cancelar</button>
+          <button className="actbtn" onClick={confirmar} style={{ ...sx.actbtn, background: cfg.color, color: "#fff", padding: "9px 16px" }}>{cfg.boton}</button>
+        </div>
+      </div>
+    </div>
+    , document.body);
+}
+
 function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCancelar }) {
   const itemVacio = () => ({ k: Math.random(), cantidad: "1", tienda: "", descripcion: "", precio: "", enlace: "" });
   const [f, setF] = useState(() => ({ fecha: fechaLocalISO(), orden: inicial.id ? "" : String(siguienteOrden), solicitante: "", plaza: "", compra: "", observaciones: "", fechaCompra: "", factura: "", proveedor: "", ...inicial, ...(inicial.id ? { orden: String(inicial.orden ?? ""), compra: compraCot(inicial) === "—" ? "" : compraCot(inicial) } : {}) }));
   const [items, setItems] = useState(() => (inicial.id ? itemsCot(inicial).map((it) => ({ k: Math.random(), cantidad: String(it.cantidad ?? ""), tienda: it.tienda || "", descripcion: it.descripcion || "", precio: String(it.precio ?? ""), enlace: it.enlace || "" })) : [itemVacio()]));
   const [error, setError] = useState("");
+  // Cotización ya autorizada: solo se pueden capturar los datos de "Al comprar"; lo demás queda bloqueado.
+  const soloCompra = !!inicial.id && estadoCot(inicial) === ESTADO_COT_OK;
   const set = (k, v) => { setF((x) => ({ ...x, [k]: v })); setError(""); };
   const setItem = (key, campo, v) => { setItems((prev) => prev.map((it) => (it.k === key ? { ...it, [campo]: v } : it))); setError(""); };
 
   const guardarInterno = () => {
+    if (soloCompra) return onGuardar({ ...inicial, fechaCompra: f.fechaCompra || "", factura: f.factura.trim(), proveedor: f.proveedor.trim() });
     if (!f.fecha) return setError("Elige la fecha de la cotización.");
     if (!String(f.orden).trim() || !(Number(f.orden) > 0)) return setError("Escribe el No. de orden.");
     if (!f.solicitante.trim()) return setError("Escribe quién hace la solicitud.");
@@ -15169,7 +15218,7 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
       if (!(Number(it.precio) > 0)) return setError(`Falta el P.U. de ${n}.`);
     }
     const { producto, cantidad, unidad, precio, iva, nota, ...resto } = f; // quita campos del formato anterior
-    onGuardar({ ...resto, orden: Number(f.orden), estado: ESTADO_COT, id: f.id || Date.now() + Math.random(), solicitante: f.solicitante.trim(), plaza: f.plaza.trim(), compra: f.compra.trim(), items: usados.map((it) => ({ cantidad: Number(it.cantidad), tienda: it.tienda.trim(), descripcion: it.descripcion.trim(), precio: Number(it.precio), enlace: it.enlace.trim() })), registro: f.registro || getUsername() });
+    onGuardar({ ...resto, orden: Number(f.orden), estado: inicial.id ? estadoCot(inicial) : ESTADO_COT, id: f.id || Date.now() + Math.random(), solicitante: f.solicitante.trim(), plaza: f.plaza.trim(), compra: f.compra.trim(), items: usados.map((it) => ({ cantidad: Number(it.cantidad), tienda: it.tienda.trim(), descripcion: it.descripcion.trim(), precio: Number(it.precio), enlace: it.enlace.trim() })), registro: f.registro || getUsername() });
   };
 
   // Si algo falla al guardar, se avisa en la propia ventana (antes solo se quedaba abierta sin decir nada).
@@ -15180,12 +15229,14 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
   return createPortal(
     <div onClick={onCancelar} style={{ position: "fixed", inset: 0, background: "rgba(22,22,27,.45)", zIndex: 60, display: "grid", placeItems: "center", padding: 20 }}>
       <div onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Cotización" style={{ filter: cotFiltroOscuro(), zoom: cotZoomCompacto(), background: T.card, borderRadius: 16, width: "min(780px, 100%)", maxHeight: "90vh", overflow: "auto", padding: "20px 22px", boxShadow: "0 20px 50px rgba(0,0,0,.3)" }}>
-        <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 20, fontWeight: 600, marginBottom: 14 }}>{inicial.id ? "Editar cotización" : "Nueva cotización"}</div>
+        <div style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 20, fontWeight: 600, marginBottom: 14 }}>{soloCompra ? "Datos de compra" : inicial.id ? "Editar cotización" : "Nueva cotización"}</div>
+        {soloCompra && <div style={{ fontSize: 12.5, color: T.inkSoft, marginBottom: 12 }}>La cotización ya fue autorizada: solo puedes capturar la fecha de compra, la factura y el proveedor.</div>}
         <datalist id="alm-tiendas-cot">{catalogo.tiendas.map((p) => <option key={p} value={p} />)}</datalist>
         <datalist id="alm-solicitantes-cot">{catalogo.solicitantes.map((p) => <option key={p} value={p} />)}</datalist>
         <datalist id="alm-plazas-cot">{catalogo.plazas.map((p) => <option key={p} value={p} />)}</datalist>
         <datalist id="alm-proveedores-cot">{catalogo.proveedores.map((p) => <option key={p} value={p} />)}</datalist>
 
+        <fieldset disabled={soloCompra} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, opacity: soloCompra ? 0.55 : 1 }}>
         <div style={{ display: "grid", gridTemplateColumns: "170px 110px minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
           <label><span style={etq}>Fecha</span><input type="date" value={f.fecha} onChange={(e) => set("fecha", e.target.value)} className="sel" style={campo} /></label>
           <label><span style={etq}>No. orden</span><input type="number" min="1" step="1" inputMode="numeric" value={f.orden} onChange={(e) => set("orden", e.target.value)} className="sel" style={campo} /></label>
@@ -15225,13 +15276,14 @@ function AlmFormCotizacion({ inicial, catalogo, siguienteOrden, onGuardar, onCan
         <div style={{ display: "grid", gridTemplateColumns: "230px minmax(0, 1fr)", gap: 12, marginTop: 12 }}>
           <div>
             <span style={etq}>Estado</span>
-            <div title="El estado no se puede modificar" style={{ position: "relative" }}>
-              <input value={ESTADO_COT} disabled aria-label="Estado (bloqueado)" className="sel" style={{ ...campo, background: T.lineSoft, color: T.inkSoft, WebkitTextFillColor: T.inkSoft, opacity: 1, fontWeight: 700, cursor: "not-allowed", paddingRight: 34, userSelect: "none" }} />
+            <div title="El estado solo lo cambia quien autoriza" style={{ position: "relative" }}>
+              <input value={inicial.id ? estadoCot(inicial) : ESTADO_COT} disabled aria-label="Estado (bloqueado)" className="sel" style={{ ...campo, background: T.lineSoft, color: T.inkSoft, WebkitTextFillColor: T.inkSoft, opacity: 1, fontWeight: 700, cursor: "not-allowed", paddingRight: 34, userSelect: "none" }} />
               <span aria-hidden="true" style={{ position: "absolute", right: 11, top: "50%", transform: "translateY(-50%)", color: T.muted, display: "flex", pointerEvents: "none" }}><Ico name="Lock" size={14} /></span>
             </div>
           </div>
-          <div style={{ fontSize: 12, color: T.muted, alignSelf: "end", paddingBottom: 10 }}>Precios válidos por {VIGENCIA_COT_DIAS} días a partir de la fecha cotizada{f.fecha ? <> (hasta el <strong>{valFechaLarga(sumarDiasInvISO(f.fecha, VIGENCIA_COT_DIAS))}</strong>)</> : null}.</div>
         </div>
+
+        </fieldset>
 
         <div style={{ ...sx.sectionTitle, margin: "16px 0 8px" }}>Al comprar (opcional)</div>
         <div style={{ display: "grid", gridTemplateColumns: "170px minmax(0, 1fr) minmax(0, 1fr)", gap: 12 }}>
