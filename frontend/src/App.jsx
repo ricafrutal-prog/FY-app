@@ -16,6 +16,7 @@ import MontoInput, { formatoMonto } from "./MontoInput.jsx";
 import { jornadaNeta, DIAS_NOMINA, SUCURSAL_FUERA, AREAS_PERSONAL, esAreaFuera, ordenGrupo, CONCEPTOS_NOMINA, etiquetaSemana, idSemana, semanasRecientes, ultimaSemanaCompleta, calcularFila, filaDeEmpleado, claveFila, totalNomina, autocompletarHoras, DIAS_GETDAY_NOMINA, DIAS_SEMANA_LMD, DIAS_LABORALES_DEFECTO, diasLaborales, textoDias } from "./nominaUtil";
 import { colorVisible, useModoOscuro } from "./coloresEstado";
 import VentasAlmacen from "./VentasAlmacen";
+import DesarrolloProveedores from "./DesarrolloProveedores";
 import { adivinarMapeo, mapeoAuto, filasAMovimientos, separarNuevos, mesDe, idDocMes, saldoCuenta, ultimoSaldoBanco, totalesMov } from "./bancosUtil";
 import { TIPOS_CXC, FORMAS_PAGO, calcDoc, resumenPorCliente, antiguedadCxc, totalesCxc, siguienteOC, primerDiaMes, ultimoDiaMes, mesAnteriorDe, regaliaDe, ventaDelMes, cobroGenerado, sincronizarVentasAlmacen, asignarAntiguosPrimero, subconjuntoExacto } from "./cxcUtil";
 import { registrarArqueo } from "./arqueoCompartido";
@@ -531,18 +532,19 @@ const DEPTOS = [
   { key: "video_vigilancia", nombre: "Auditorías Remotas", iconName: "Video", metricas: [["Cámaras en línea", "182/190"], ["Alertas hoy", "3"]] },
   { key: "mantenimiento", nombre: "Mantenimiento", iconName: "Wrench", activo: true },
   { key: "inventarios", nombre: "Inventarios", iconName: "Package", activo: true, metricas: [["Valor de inventario", "$4.2M"], ["Por reabastecer", "23"]] },
+  { key: "desarrollo_proveedores", nombre: "Compras · Desarrollo de proveedores", iconName: "Truck", activo: true, soloAdmin: true, grupo: "control" },
   { key: "marketing", nombre: "Marketing", iconName: "Megaphone", metricas: [["Campañas activas", "4"], ["Alcance del mes", "68 mil"]] },
   { key: "atencion_cliente", nombre: "Atención al Cliente", iconName: "Headphones", metricas: [["Casos abiertos", "18"], ["Satisfacción", "4.5 / 5"]] },
   { key: "auditoria", nombre: "Auditoría Presencial", iconName: "ClipboardCheck", metricas: [["Auditorías del mes", "42"], ["Cumplimiento promedio", "87%"]] },
   { key: "auditoria_interna", nombre: "Cortes", iconName: "ShieldCheck", grupo: "control" },
   { key: "nomina_sucursales", nombre: "Registro asistencia sucursales", iconName: "Wallet", activo: true },
-  { key: "control_interno", nombre: "Control interno", iconName: "ShieldAlert", activo: true, soloUsuarios: true },
   { key: "tesoreria", nombre: "Tesorería", iconName: "Landmark", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "bancos", nombre: "Bancos", iconName: "CreditCard", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "ventas_almacen", nombre: "Ventas de almacén", iconName: "Warehouse", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "cuentas_cobrar", nombre: "Cuentas por cobrar", iconName: "HandCoins", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "nominas", nombre: "Nóminas", iconName: "Banknote", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "cotizaciones", nombre: "Cotizaciones", iconName: "ShoppingCart", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "control_interno", nombre: "Control interno", iconName: "ShieldAlert", activo: true, soloUsuarios: true, grupo: "control" },
 ];
 // "soloUsuarios": el departamento solo aparece para las cuentas de CONC_USUARIOS.
 // Cuentas de nivel bajo que solo ven Gestión › Nóminas (nada más).
@@ -550,8 +552,8 @@ const SOLO_NOMINAS = new Set(["bancos_alma"]);
 const soloNominas = () => SOLO_NOMINAS.has(getUsername());
 const puedeNominas = () => CONC_USUARIOS.has(getUsername()) || soloNominas();
 // Módulo "Control financiero": estos departamentos salieron de Gestión.
-const CONTROL_KEYS = ["auditoria_interna", "tesoreria", "bancos", "ventas_almacen", "cuentas_cobrar", "nominas", "cotizaciones"];
-const deptoVisible = (d) => (soloNominas() ? d.key === "nominas" : !d.soloUsuarios || CONC_USUARIOS.has(getUsername()));
+const CONTROL_KEYS = ["auditoria_interna", "tesoreria", "bancos", "ventas_almacen", "cuentas_cobrar", "nominas", "cotizaciones", "control_interno", "desarrollo_proveedores"];
+const deptoVisible = (d) => (soloNominas() ? d.key === "nominas" : (!d.soloUsuarios || CONC_USUARIOS.has(getUsername())) && (!d.soloAdmin || getRole() === "admin"));
 
 /* Roles con acceso limitado dentro de Gestión. Lo que no les toca se ve apagado y no
    responde al clic (sin candados ni avisos), y Cortes › Configuración no aparece.
@@ -871,7 +873,8 @@ export default function App({ onCerrarSesion }) {
       {dp === "cuentas_cobrar" && CONC_USUARIOS.has(getUsername()) && <CuentasCobrarPantalla onCerrarSesion={onCerrarSesion} />}
       {dp === "nominas" && puedeNominas() && <Nominas onCerrarSesion={onCerrarSesion} />}
       {dp === "cotizaciones" && CONC_USUARIOS.has(getUsername()) && <CotizacionesPantalla onCerrarSesion={onCerrarSesion} />}
-      {dp !== "nominas" && dp !== "cotizaciones" && dp !== "cuentas_cobrar" && dp !== "ventas_almacen" && dp !== "bancos" && dp !== "tesoreria" && dp !== "control_interno" && dp !== "inicio" && dp !== "ventas_sucursales" && dp !== "mantenimiento" && dp !== "franquicias" && dp !== "capital_humano" && dp !== "sucursales_propias" && dp !== "inventarios" && dp !== "video_vigilancia" && dp !== "remodelaciones" && dp !== "auditoria_interna" && dp !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === dp)} onCerrarSesion={onCerrarSesion} />}
+      {dp === "desarrollo_proveedores" && getRole() === "admin" && <DesarrolloProveedores onCerrarSesion={onCerrarSesion} AccountMenu={AccountMenu} sx={sx} T={T} />}
+      {dp !== "desarrollo_proveedores" && dp !== "nominas" && dp !== "cotizaciones" && dp !== "cuentas_cobrar" && dp !== "ventas_almacen" && dp !== "bancos" && dp !== "tesoreria" && dp !== "control_interno" && dp !== "inicio" && dp !== "ventas_sucursales" && dp !== "mantenimiento" && dp !== "franquicias" && dp !== "capital_humano" && dp !== "sucursales_propias" && dp !== "inventarios" && dp !== "video_vigilancia" && dp !== "remodelaciones" && dp !== "auditoria_interna" && dp !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === dp)} onCerrarSesion={onCerrarSesion} />}
       {dp === "mantenimiento" && (<>
 
       {/* barra superior */}
@@ -2879,7 +2882,8 @@ function AITablaDenominaciones({ cantidades, onChange, soloLectura, denoms, agru
      • Fuera de tiempo: la recepcionó, pero otro día (después de su día).
      • Faltante:       pasaron más de 2 días hábiles y sigue sin recepcionarla.
    Solo la ven administrador_ricardo y jesus_segura. */
-const CONC_USUARIOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "jesus_segura"]);
+const DUENOS_FRONT = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"]);
+const CONC_USUARIOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo", "jesus_segura"]);
 const CONC_AUDITOR = "elias";        // se evalúa lo que recibió quien se llame así en "Quién recibe"
 const CONC_DIAS_HABILES = 2;         // a partir del tercer día hábil sin recepción pasa a Faltante
 const CONC_ESTADOS = {
@@ -2902,11 +2906,13 @@ function concEstado(e, fecha, rec, hoy, visitas) {
   const prox = concProximaVisita(e, fecha, visitas);
   const tarde = deSuc.filter((r) => r.fecha > fecha && r.fecha < prox).sort((a, b) => a.fecha.localeCompare(b.fecha));
   if (tarde.length) return { estado: "Fuera de tiempo", recibidoEl: tarde[0].fecha, cortesRecibidos: tarde.filter((r) => r.fecha === tarde[0].fecha).reduce((s, r) => s + numCortes(r), 0) };
-  return { estado: concDiasHabilesDespues(fecha, hoy) > CONC_DIAS_HABILES ? "Faltante" : "Pendiente", recibidoEl: null, cortesRecibidos: 0 };
+  // Sin recepción todavía: siempre "Pendiente" (ya no existe "Faltante"; "En investigación" y "Resuelto" los captura quien maneja el panel).
+  return { estado: "Pendiente", recibidoEl: null, cortesRecibidos: 0 };
 }
 // Días de ruta entre desde y hasta (sin pasar de hoy ni antes de la primera recepción registrada).
 function concEvaluar(recepciones, hoy, desde, hasta, ruta) {
-  const rec = recepciones.filter((r) => r.fecha && concNorm(r.recibe).includes(CONC_AUDITOR));
+  // Cuenta toda recepción registrada en Cortes, sin importar quién la recibió (antes solo contaba la de "elias", lo que dejaba visitas como Pendiente/Faltante aunque sí se habían recibido).
+  const rec = recepciones.filter((r) => r.fecha);
   const primera = rec.reduce((m, r) => (r.fecha < m ? r.fecha : m), hoy);
   const ini = desde > primera ? desde : primera;
   const fin = hasta < hoy ? hasta : hoy;
@@ -3153,7 +3159,7 @@ const concVisitas = (ev) => ev.dias.flatMap((d) => d.filas.map((f) => ({ fecha: 
 const concLunes = (iso) => aiSumaISO(iso, -((concDiaSem(iso) + 6) % 7));
 
 /* Panel "Pendientes": todas las visitas sin conciliar con su incidencia (también las ya Resueltas, que quedan registradas). */
-function ConcPendientes({ visitas, incidencias, onGuardar, onSalir }) {
+function ConcPendientes({ visitas, incidencias, onGuardar, onSalir, sinCoincidir = [] }) {
   const [modal, setModal] = useState(null);
   const [filtro, setFiltro] = useState("todos"); // todos | sin | investigacion | pendiente
   const incDe = (v) => incidencias.find((x) => x.id === incId(v.fecha, v.sucursal));
@@ -3170,12 +3176,13 @@ function ConcPendientes({ visitas, incidencias, onGuardar, onSalir }) {
   ];
   return (
     <div>
-      <button onClick={onSalir} style={sx.back}>‹ Control interno</button>
-      <div style={sx.h1row}><h1 style={sx.h1}>Pendientes</h1><span style={{ fontSize: 12, color: T.muted }}>incidencias de conciliación por atender</span></div>
+      <button onClick={onSalir} style={sx.back}>‹ Control cortes</button>
+      <div style={sx.h1row}><h1 style={sx.h1}>Control recepción de cortes</h1><span style={{ fontSize: 12, color: T.muted }}>día de visita (Configuración › Días de recolección de cortes) contra Cortes › Recepción de cortes</span></div>
+      {sinCoincidir.length > 0 && <div className="noprint" style={{ fontSize: 12, color: T.bad, background: "#FDECEA", border: `1px solid ${T.line}`, borderRadius: 10, padding: "8px 12px", marginBottom: 12 }}>Estas sucursales activas no tienen días asignados en "Días de recolección de cortes", por eso no se evalúan: {sinCoincidir.join(", ")}.</div>}
       <div className="noprint" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>{chipF("todos", "Todos", todas.length)}{chipF("sin", "Sin capturar", cuenta.sin)}{chipF("pendiente", "Pendiente", cuenta.pendiente)}{chipF("investigacion", "En investigación", cuenta.investigacion)}{chipF("resuelto", "Resuelto", cuenta.resuelto)}</div>
       <NominaTarjeta titulo="Visitas por atender" tituloArchivo="Pendientes de conciliacion" hechos={[["Por atender", String(pend.length)], ["Sin capturar", String(cuenta.sin)], ["En investigación", String(cuenta.investigacion)], ["Resueltas", String(cuenta.resuelto)]]} exportar={{ columnas, filas: lista }} onCerrar={onSalir}>
         <table style={{ width: "100%", borderCollapse: "collapse" }}>
-          <thead><tr><th style={nomThL}>Día de visita</th><th style={nomThL}>Sucursal</th><th style={nomTh}>Estatus</th><th style={nomTh}>Incidencia</th><th style={nomThL}>Causa</th><th style={nomThL}>Acción correctiva</th><th style={nomTh}></th></tr></thead>
+          <thead><tr><th style={nomThL}>Día de visita</th><th style={nomThL}>Sucursal</th><th style={nomTh}>Estatus</th><th style={nomTh}>Incidencia</th><th style={nomThL}>Causa</th><th style={nomThL}>Acción correctiva</th></tr></thead>
           <tbody>
             {lista.map((v) => {
               const inc = incDe(v);
@@ -3184,12 +3191,10 @@ function ConcPendientes({ visitas, incidencias, onGuardar, onSalir }) {
                   <td style={nomTdL}>{fechaDDMMAAAA(v.fecha)}</td><td style={{ ...nomTdL, fontWeight: 600 }}>{v.sucursal}</td><td style={nomTd}>{concChip(v.estado)}</td>
                   <td style={nomTd}>{inc ? <strong style={{ fontSize: 12, color: incColor[inc.estado] }}>{inc.estado}</strong> : <span style={{ color: T.bad, fontSize: 12, fontWeight: 600 }}>Sin capturar</span>}</td>
                   <td style={{ ...nomTdL, maxWidth: 220, color: inc?.causa ? undefined : T.muted }}>{inc?.causa || "—"}</td>
-                  <td style={{ ...nomTdL, maxWidth: 220, color: inc?.accion ? undefined : T.muted }}>{inc?.accion || "—"}</td>
-                  <td style={nomTd}><button className="noprint" onClick={() => setModal({ filas: [v] })} style={{ fontSize: 11, fontWeight: 600, padding: "5px 10px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit", background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>{inc ? "Editar" : "Capturar"}</button></td>
-                </tr>
+                  <td style={{ ...nomTdL, maxWidth: 220, color: inc?.accion ? undefined : T.muted }}>{inc?.accion || "—"}</td>                </tr>
               );
             })}
-            {lista.length === 0 && <tr><td colSpan={7} style={{ ...nomTd, color: T.muted, padding: 18 }}>{filtro === "todos" ? "No hay incidencias de conciliación." : "No hay incidencias con este filtro."}</td></tr>}
+            {lista.length === 0 && <tr><td colSpan={6} style={{ ...nomTd, color: T.muted, padding: 18 }}>{filtro === "todos" ? "No hay incidencias de conciliación." : "No hay incidencias con este filtro."}</td></tr>}
           </tbody>
         </table>
       </NominaTarjeta>
@@ -3697,7 +3702,9 @@ function exportarPdfConTitulo(titulo, columnas, filas) {
   const cargarAutoTable = () => (autoTableListo() ? Promise.resolve() : cargarScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"));
   return cargarJsPDF().then(cargarAutoTable).then(() => {
     const { jsPDF } = window.jspdf;
-    const doc = new jsPDF();
+    // Tablas anchas (más de 6 columnas): hoja horizontal y letra más chica para que no se rompan las palabras.
+    const ancha = columnas.length > 6;
+    const doc = new jsPDF(ancha ? { orientation: "landscape" } : undefined);
     const pageWidth = doc.internal.pageSize.getWidth();
     const logoW = 26, logoH = logoW / 1.575;
     doc.addImage(LOGO, "PNG", (pageWidth - logoW) / 2, 12, logoW, logoH);
@@ -3706,9 +3713,9 @@ function exportarPdfConTitulo(titulo, columnas, filas) {
     doc.text(titulo, pageWidth / 2, 12 + logoH + 8, { align: "center" });
     doc.autoTable({
       startY: 12 + logoH + 14,
-      margin: { left: 14, right: 14 },
+      margin: { left: ancha ? 8 : 14, right: ancha ? 8 : 14 },
       theme: "grid",
-      styles: { font: "helvetica", fontSize: 9, cellPadding: 5, textColor: [30, 30, 35], lineColor: [230, 227, 221], lineWidth: 0.2 },
+      styles: { font: "helvetica", fontSize: ancha ? 7 : 9, cellPadding: ancha ? 1.8 : 5, textColor: [30, 30, 35], lineColor: [230, 227, 221], lineWidth: 0.2 },
       headStyles: { fillColor: [241, 243, 242], textColor: [30, 30, 35], fontStyle: "bold" },
       alternateRowStyles: { fillColor: [250, 250, 248] },
       head: [columnas.map((c) => c.titulo)],
@@ -4230,7 +4237,8 @@ function AIRecepcionResumen({ recepciones, sucursales }) {
       if (!mapa[c.sucursal]) mapa[c.sucursal] = new Set();
       mapa[c.sucursal].add(iso);
     }));
-    const res = Object.keys(mapa).map((suc) => {
+    // Solo sucursales activas del catálogo (Configuración › Sucursales); las dadas de baja ya no salen aquí.
+    const res = Object.keys(mapa).filter((suc) => sucursales.includes(suc)).map((suc) => {
       const set = mapa[suc];
       const fechas = [...set].sort();
       const primera = fechas[0], ultima = fechas[fechas.length - 1];
@@ -5440,7 +5448,7 @@ function AISalidas({ salidas, setSalidas, conteos, onSalir }) {
   const entregado = salidas.filter((x) => x.estado !== "anulado").reduce((s, x) => s + (Number(x.monto) || 0), 0); // las anuladas no restan del saldo
   const disponible = Math.round((contado - entregado) * 100) / 100;
   const [anulando, setAnulando] = useState(null);
-  const puedeAnular = ["administrador_ricardo", "administrador_ramiro", "administrador_carlos"].includes(getUsername());
+  const puedeAnular = ["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"].includes(getUsername());
   const anular = (s, motivo) => {
     setSalidas((prev) => prev.map((x) => (x.id === s.id ? { ...x, estado: "anulado", anuladoPor: getUsername(), anuladoEn: new Date().toISOString(), motivoAnulacion: motivo, estadoAntes: x.estado } : x)));
     setAnulando(null);
@@ -5530,9 +5538,15 @@ function AIModalSucursales({ sucursalesAI, setSucursalesAI, onCerrar }) {
     if (n && !sucursalesAI.includes(n)) setSucursalesAI((p) => [...p, n]);
     setNueva("");
   };
+  const [bajas, setBajas] = usePersistedList("sucursalesAI_baja", []);
   const quitar = (s) => {
-    if (!window.confirm(`¿Seguro que quieres quitar la sucursal "${s}"?\n\nYa no aparecerá como sucursal en Cortes (recepción, conteo, auditoría, historial y saldo). Todo su historial ya capturado se conserva.`)) return;
+    if (!window.confirm(`¿Dar de baja la sucursal "${s}"?\n\nPasará al apartado "Baja" y ya no aparecerá como sucursal en Cortes (recepción, conteo, auditoría, historial y saldo). Todo su historial ya capturado se conserva. Puedes reactivarla desde "Baja".`)) return;
     setSucursalesAI((p) => p.filter((x) => x !== s));
+    setBajas((p) => [...p.filter((b) => b.nombre !== s), { nombre: s, fechaBaja: fechaLocalISO() }]);
+  };
+  const reactivar = (s) => {
+    setBajas((p) => p.filter((b) => b.nombre !== s));
+    setSucursalesAI((p) => (p.includes(s) ? p : [...p, s]));
   };
 
   return (
@@ -5550,11 +5564,24 @@ function AIModalSucursales({ sucursalesAI, setSucursalesAI, onCerrar }) {
           {sucursalesAI.map((s) => (
             <div key={s} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: T.paper, borderRadius: 8, padding: "8px 12px" }}>
               <span style={{ fontSize: 13 }}>{s}</span>
-              <button onClick={() => quitar(s)} title="Quitar" style={{ background: "none", border: "none", cursor: "pointer", lineHeight: 0 }}><Ico name="X" size={15} color={T.bad} /></button>
+              <button onClick={() => quitar(s)} title="Dar de baja esta sucursal" style={{ border: `1px solid ${T.line}`, background: "transparent", cursor: "pointer", fontSize: 11.5, fontWeight: 600, color: T.bad, padding: "4px 10px", borderRadius: 8, fontFamily: "inherit" }}>Dar de baja</button>
             </div>
           ))}
           {sucursalesAI.length === 0 && <div style={{ fontSize: 12, color: T.muted }}>No hay sucursales — agrega al menos una.</div>}
         </div>
+        {bajas.length > 0 && (
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>Baja ({bajas.length})</div>
+            <div style={{ display: "grid", gap: 6 }}>
+              {bajas.map((b) => (
+                <div key={b.nombre} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: T.paper, borderRadius: 8, padding: "8px 12px" }}>
+                  <span style={{ fontSize: 13 }}>{b.nombre}{b.fechaBaja ? <span style={{ color: T.muted }}> · baja {fechaDDMMAAAA(b.fechaBaja)}</span> : null}</span>
+                  <button onClick={() => reactivar(b.nombre)} style={{ border: `1px solid ${T.line}`, background: "transparent", cursor: "pointer", fontSize: 11.5, fontWeight: 600, color: T.ink, padding: "4px 10px", borderRadius: 8, fontFamily: "inherit" }}>Reactivar</button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -6853,7 +6880,13 @@ function ControlInterno({ onCerrarSesion }) {
   const sinCapturar = pendientes.filter((v) => !incidencias.some((x) => x.id === incId(v.fecha, v.sucursal))).length;
   const medidas = concMediciones(visitas, hoy);
   const medTot = medidas.reduce((o, s) => ({ c: o.c + s["Conciliado"], t: o.t + s.total }), { c: 0, t: 0 });
-  const nombrePanel = panel === "pendientes" ? "Pendientes" : panel === "mediciones" ? "Mediciones" : CI_GRUPOS.flatMap((g) => g.paneles).find((p) => p.key === panel)?.nombre;
+  const sinCoincidir = useMemo(() => {
+    const set = new Set();
+    (recepciones || []).forEach((r) => (r.cortes || []).forEach((c) => { if (c.sucursal && sucursalesAI.includes(c.sucursal) && !(Array.isArray(rutaLista) ? rutaLista : []).some((it) => it && it.oculta && rutaCoincide(it, c.sucursal)) && !ruta.entradas.some((e) => rutaCoincide(e, c.sucursal))) set.add(String(c.sucursal).trim()); }));
+    return [...set].sort((a, b) => a.localeCompare(b, "es"));
+  }, [recepciones, ruta, rutaLista, sucursalesAI]);
+  const nombrePanel = panel === "control_cortes" ? "Control cortes" : panel === "pendientes" ? "Control recepción de cortes" : panel === "mediciones" ? "Mediciones" : CI_GRUPOS.flatMap((g) => g.paneles).find((p) => p.key === panel)?.nombre;
+  const volverCortes = () => setPanel("control_cortes");
   const tag = { display: "inline-block", marginTop: 8, fontSize: 9, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: T.muted, background: T.lineSoft, padding: "3px 9px", borderRadius: 99 };
   return (
     <>
@@ -6865,21 +6898,33 @@ function ControlInterno({ onCerrarSesion }) {
         <AccountMenu onCerrarSesion={onCerrarSesion} />
       </header>
       <main style={sx.main}>
-        {panel === "conteo_cortes" ? (listosCC ? <CtrlConteoCortes recepciones={recepciones} conteos={conteosCC} incidencias={incidenciasCC} onGuardar={guardarIncidenciasCC} onSalir={() => setPanel(null)} /> : <div style={sx.empty}>Cargando datos…</div>)
+        {panel === "conteo_cortes" ? (listosCC ? <CtrlConteoCortes recepciones={recepciones} conteos={conteosCC} incidencias={incidenciasCC} onGuardar={guardarIncidenciasCC} onSalir={volverCortes} /> : <div style={sx.empty}>Cargando datos…</div>)
         : panel && !listos ? <div style={sx.empty}>Cargando datos…</div>
-        : panel === "conciliacion" ? <AIConciliacion recepciones={recepciones} sucursales={sucursalesAI} incidencias={incidencias} onGuardarIncidencias={guardarIncidencias} onSalir={() => setPanel(null)} />
-        : panel === "pendientes" ? <ConcPendientes visitas={visitas} incidencias={incidencias} onGuardar={guardarIncidencias} onSalir={() => setPanel(null)} />
-        : panel === "mediciones" ? <ConcMediciones visitas={visitas} hoy={hoy} onSalir={() => setPanel(null)} />
-        : (
+        : panel === "conciliacion" ? <AIConciliacion recepciones={recepciones} sucursales={sucursalesAI} incidencias={incidencias} onGuardarIncidencias={guardarIncidencias} onSalir={volverCortes} />
+        : panel === "pendientes" ? <ConcPendientes visitas={visitas} incidencias={incidencias} onGuardar={guardarIncidencias} onSalir={volverCortes} sinCoincidir={sinCoincidir} />
+        : panel === "mediciones" ? <ConcMediciones visitas={visitas} hoy={hoy} onSalir={volverCortes} />
+        : !panel ? (
           <div>
             <div style={sx.h1row}><h1 style={sx.h1}>Control interno</h1><span style={{ fontSize: 12, color: T.muted }}>Conciliación de información por puesto</span></div>
+            <div style={{ ...sx.cards4, marginBottom: 30 }}>
+              <button onClick={() => setPanel("control_cortes")} className="rowbtn" style={{ ...sx.deptoCard, cursor: "pointer" }}>
+                <Ico name="ClipboardCheck" size={30} strokeWidth={1.6} color={T.brand} />
+                <div style={{ fontWeight: 700, fontSize: 13.5, marginTop: 10 }}>Control cortes</div>
+                <div style={{ fontSize: 11, color: T.muted, marginTop: 4 }}>Recepción, mediciones, conciliación y conteo de cortes</div>
+              </button>
+            </div>
+          </div>
+        )
+        : (
+          <div>
+            <button onClick={() => setPanel(null)} style={sx.back}>‹ Control interno</button>
+            <div style={sx.h1row}><h1 style={sx.h1}>Control cortes</h1></div>
             {CI_GRUPOS.map((g) => (
               <div key={g.titulo}>
-                <div style={sx.sectionTitle}>{g.titulo}</div>
                 {g.titulo === "Cortes" && (
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 14, marginBottom: 14 }}>
                     <button onClick={() => setPanel("pendientes")} disabled={!listos} className="rowbtn" style={{ ...sx.deptoCard, textAlign: "left", alignItems: "stretch", padding: "28px 28px", minHeight: 280, justifyContent: "space-between", cursor: "pointer" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Ico name="ListTodo" size={24} strokeWidth={1.7} color={T.brand} /><span style={{ fontWeight: 700, fontSize: 16 }}>Pendientes</span></div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Ico name="ListTodo" size={24} strokeWidth={1.7} color={T.brand} /><span style={{ fontWeight: 700, fontSize: 16 }}>Control recepción de cortes</span></div>
                       <div style={{ fontSize: 12, color: T.muted, marginTop: 6 }}>Incidencias de conciliación por atender</div>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 8, marginTop: 16 }}>
                         <span style={{ fontSize: 56, fontWeight: 700, color: pendientes.length ? T.bad : T.ok }}>{listos ? pendientes.length : "…"}</span>
@@ -8891,7 +8936,7 @@ function HorariosPersonal({ onCerrarSesion, onVolver }) {
       setEmpleadosLocal(d);
     } catch (err) { window.alert(err.message); }
   };
-  const permitido = getRole() === "rrhh" || ["administrador_ricardo", "administrador_ramiro", "administrador_carlos"].includes(getUsername());
+  const permitido = getRole() === "rrhh" || ["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"].includes(getUsername());
   if (!permitido) return null;
   return (
     <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
@@ -12376,6 +12421,7 @@ const CH_SECCIONES = [
   { key: "cuadro", nombre: "Cuadro de personal", iconName: "Users", activa: true, desc: "Plantilla y sueldos · actualización semanal" },
   { key: "banco", nombre: "Banco de Candidatos", iconName: "UsersRound", activa: true, desc: "Prospectos guardados para futuras vacantes" },
   { key: "expedientes", nombre: "Expedientes del personal", iconName: "FolderOpen", activa: true, desc: "Ficha de cada colaborador · gerentes con desempeño" },
+  { key: "empleados2026", nombre: "Empleados 2026", iconName: "Wallet", activa: true, soloDuenos: true, desc: "Ficha con ID fijo y renglones de las nóminas 1 a 48" },
   { key: "evaluaciones", nombre: "Evaluaciones de desempeño", iconName: "ClipboardCheck", activa: false, desc: "Seguimientos y calificaciones" },
   { key: "rotacion", nombre: "Rotación y reportes", iconName: "BarChart3", activa: false, desc: "Índice de rotación por sucursal" },
   { key: "nomina", nombre: "Nómina y asistencia", iconName: "Wallet", activa: false, desc: "Pagos, faltas e incidencias" },
@@ -12673,9 +12719,357 @@ function CapitalHumano({ cuadro, setCuadro, onCerrarSesion }) {
         {sec === "cuadro" && <CuadroPersonal cuadro={cuadro} setCuadro={setCuadro} />}
         {sec === "banco" && <BancoCandidatos banco={banco} setBanco={setBanco} />}
         {sec === "expedientes" && <Expedientes />}
+        {sec === "empleados2026" && DUENOS_FRONT.has(getUsername()) && <EmpleadosRH />}
         {secMeta && !secMeta.activa && <FranqPlaceholder sec={secMeta} />}
       </main>
     </>
+  );
+}
+
+/* ============================================================
+   EMPLEADOS 2026 — ficha por empleado (ID fijo) con sus renglones de las nóminas 1–48.
+   Solo dueños. Los datos vienen de las nóminas; lo que falta se completa aquí (señal "!").
+   ============================================================ */
+const EMP_ESTATUS = [["activo", "Activo"], ["revisar baja", "Revisar baja"], ["baja", "Baja"]];
+const empFaltantes = (e) => {
+  const f = [];
+  if (!e.ingresoConfirmado) f.push("fecha de ingreso confirmada");
+  if (!e.horario) f.push("horario");
+  if (!e.cargo) f.push("cargo");
+  if (e.estatus === "revisar baja") f.push("confirmar si es baja");
+  if (e.estatus === "baja" && !e.fechaBaja) f.push("fecha de baja");
+  return f;
+};
+const fechaCortaEmp = (s) => { if (!s) return "—"; const [y, m, d] = String(s).slice(0, 10).split("-"); return `${d}/${m}/${y}`; };
+
+function EmpleadosRH() {
+  const [emps, setEmps] = useState(null);
+  const [cargando, setCargando] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [q, setQ] = useState("");
+  const [fSuc, setFSuc] = useState("");
+  const [fEst, setFEst] = useState("");
+  const [soloFalta, setSoloFalta] = useState(false);
+  const [sel, setSel] = useState(null);
+  const [nominas, setNominas] = useState(null);
+  const [vista, setVista] = useState("empleados");
+
+  const cargar = () => apiFetch("/api/collections/rh_empleados").then(async (r) => {
+    const d = await r.json().catch(() => null);
+    if (!r.ok || !Array.isArray(d)) throw new Error(d?.error || "No se pudo leer");
+    setEmps(d.sort((a, b) => String(a.id).localeCompare(String(b.id))));
+  }).catch((e) => { setEmps([]); setMsg(e.message); });
+  useEffect(() => { cargar(); }, []);
+
+  const cargar2026 = async () => {
+    setCargando(true); setMsg("");
+    try {
+      const r = await apiFetch("/api/admin/rh/cargar-2026", { method: "POST" });
+      const d = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(d?.error || "No se pudo cargar");
+      setMsg(`Listo: ${d.empleadosNuevos} empleados y ${d.nominasNuevas} nóminas nuevas.`);
+      await cargar();
+    } catch (e) { setMsg(e.message); }
+    setCargando(false);
+  };
+
+  const [mapa, setMapa] = useState({});
+  const [faltaMapa, setFaltaMapa] = useState(null); // { sinMapa: [...], sucursales: [...] }
+  const [altando, setAltando] = useState(false);
+  const altaPersonal = async (conMapa) => {
+    setAltando(true); setMsg("");
+    try {
+      const r = await apiFetch("/api/admin/rh/alta-personal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mapa: conMapa ? mapa : {} }) });
+      const d = await r.json().catch(() => null);
+      if (r.status === 409 && d?.sinMapa) { setFaltaMapa(d); setAltando(false); return; }
+      if (!r.ok) throw new Error(d?.error || "No se pudo dar de alta");
+      setFaltaMapa(null);
+      setMsg(`Alta de personal lista: ${d.nuevos} nuevos (${d.bajas} quedaron como baja), ${d.yaEstaban} ya estaban dados de alta${d.sinSueldo ? `, ${d.sinSueldo} sin sueldo base` : ""}.`);
+      await cargar();
+    } catch (e) { setMsg(e.message); }
+    setAltando(false);
+  };
+
+  const guardar = async (e) => {
+    const nuevo = { ...e, editadoPor: getUsername(), editadoEn: new Date().toISOString() };
+    const r = await apiFetch(`/api/collections/rh_empleados/${nuevo.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(nuevo) });
+    if (!r.ok) { setMsg("No se pudo guardar."); return false; }
+    setEmps((p) => p.map((x) => (x.id === nuevo.id ? nuevo : x)));
+    setSel(nuevo);
+    return true;
+  };
+
+  const abrir = async (e) => {
+    setSel(e);
+    if (!nominas) {
+      const r = await apiFetch("/api/collections/rh_nominas");
+      const d = await r.json().catch(() => []);
+      setNominas(Array.isArray(d) ? d : []);
+    }
+  };
+
+  if (emps === null) return <div style={{ color: T.muted, fontSize: 13 }}>Cargando…</div>;
+  const sucursales = [...new Set(emps.map((e) => e.area).filter(Boolean))].sort();
+  const ql = q.trim().toLowerCase();
+  const lista = emps.filter((e) => (!ql || `${e.id} ${e.nombre} ${e.cargo}`.toLowerCase().includes(ql)) && (!fSuc || e.area === fSuc) && (!fEst || e.estatus === fEst) && (!soloFalta || empFaltantes(e).length));
+  const nActivos = emps.filter((e) => e.estatus === "activo").length;
+  const nRevisar = emps.filter((e) => e.estatus === "revisar baja").length;
+  const nFalta = emps.filter((e) => empFaltantes(e).length).length;
+
+  if (sel) {
+    const hist = (nominas || []).flatMap((n) => (n.renglones || []).filter((r) => r.empleadoId === sel.id)).sort((a, b) => a.nomina - b.nomina);
+    return <EmpleadoFicha e={sel} hist={hist} cargandoHist={!nominas} onGuardar={guardar} onVolver={() => setSel(null)} />;
+  }
+
+  return (
+    <div>
+      <div style={sx.h1row}><h1 style={sx.h1}>Empleados 2026</h1><span style={{ fontSize: 12, color: T.muted }}>ficha con ID fijo · nóminas 1 a 48 · solo dueños</span></div>
+      <div style={{ display: "flex", gap: 6, marginBottom: 14 }}>
+        {[["empleados", "Empleados"], ["aguinaldo", "Aguinaldo 2026"]].map(([k, t]) => <button key={k} onClick={() => setVista(k)} className="navbtn" style={{ ...sx.navbtn, background: vista === k ? T.ink : "transparent", color: vista === k ? "#fff" : T.inkSoft }}>{t}</button>)}
+      </div>
+      {vista === "aguinaldo" ? <AguinaldoRH /> : emps.length === 0 ? (
+        <div style={{ ...sx.repCard, display: "grid", gap: 10, maxWidth: 560 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>Todavía no hay empleados cargados.</div>
+          <div style={{ fontSize: 12.5, color: T.muted }}>Esto crea las 230 fichas (E001 a E230) y los renglones de las nóminas 1 a 48. No pisa nada que ya exista, así que se puede pulsar otra vez sin riesgo.</div>
+          <div><button className="actbtn" disabled={cargando} onClick={cargar2026} style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>{cargando ? "Cargando…" : "Cargar empleados y nóminas 2026"}</button></div>
+          {msg && <div style={{ fontSize: 12, color: T.bad }}>{msg}</div>}
+        </div>
+      ) : (
+        <>
+          <div style={sx.cards4}>
+            <Metric big={String(emps.length)} label="Empleados registrados" sub="todos los de 2026" accent={T.ink} />
+            <Metric big={String(nActivos)} label="Activos" sub="en las últimas nóminas" accent={T.ok} />
+            <Metric big={String(nRevisar)} label="Revisar baja" sub="ya no aparecen" accent={T.warn} />
+            <Metric big={String(nFalta)} label="Con datos por completar" sub="señal !" accent={T.bad} />
+          </div>
+          {msg && <div style={{ fontSize: 12, color: T.muted, marginTop: 10 }}>{msg}</div>}
+          {emps.some((e) => !e.enAltaPersonal) && (
+            <div style={{ ...sx.repCard, marginTop: 14, display: "grid", gap: 10 }}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>{emps.filter((e) => !e.enAltaPersonal).length} empleados todavía no están en Alta de personal</div>
+              <div style={{ fontSize: 12, color: T.muted }}>Los da de alta en Configuración › Alta de personal con nombre, puesto, sucursal (o Oficina / Almacén / Producción) y sueldo base semanal. Los que ya no aparecen en las últimas nóminas quedan con fecha de baja (la del último día con horas) para conservar su historial. Si alguien ya estaba dado de alta con el mismo nombre, no se duplica.</div>
+              {faltaMapa && (
+                <div style={{ display: "grid", gap: 8, padding: 10, background: T.paper, borderRadius: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600 }}>Elige a qué sucursal de la plataforma corresponde cada una de las nóminas:</div>
+                  {faltaMapa.sinMapa.map((a) => (
+                    <label key={a} style={{ fontSize: 12, display: "flex", gap: 10, alignItems: "center" }}>
+                      <span style={{ width: 170 }}>{a}</span>
+                      <select className="sel" value={mapa[a] || ""} onChange={(ev) => setMapa((p) => ({ ...p, [a]: ev.target.value }))} style={{ ...sx.sel, fontSize: 12.5, width: "auto" }}>
+                        <option value="">Elegir…</option>{faltaMapa.sucursales.map((s) => <option key={s}>{s}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              )}
+              <div><button className="actbtn" disabled={altando || (faltaMapa && faltaMapa.sinMapa.some((a) => !mapa[a]))} onClick={() => altaPersonal(!!faltaMapa)} style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>{altando ? "Dando de alta…" : faltaMapa ? "Continuar con estas sucursales" : "Dar de alta en Alta de personal"}</button></div>
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", margin: "18px 0 12px" }}>
+            <input placeholder="Buscar nombre, ID o cargo" value={q} onChange={(e) => setQ(e.target.value)} className="sel" style={{ ...sx.sel, fontSize: 12.5, width: 230 }} />
+            <select className="sel" value={fSuc} onChange={(e) => setFSuc(e.target.value)} style={{ ...sx.sel, fontSize: 12.5, width: "auto" }}><option value="">Todas las sucursales / áreas</option>{sucursales.map((s) => <option key={s}>{s}</option>)}</select>
+            <select className="sel" value={fEst} onChange={(e) => setFEst(e.target.value)} style={{ ...sx.sel, fontSize: 12.5, width: "auto" }}><option value="">Todos los estatus</option>{EMP_ESTATUS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
+            <label style={{ fontSize: 12, color: T.inkSoft, display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={soloFalta} onChange={(e) => setSoloFalta(e.target.checked)} /> Solo con datos por completar</label>
+            <span style={{ fontSize: 11.5, color: T.muted, marginLeft: "auto" }}>{lista.length} de {emps.length}</span>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12.5 }}>
+              <thead><tr style={{ textAlign: "left", color: T.muted, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                {["", "ID", "Nombre", "Cargo", "Sucursal / área", "Nóminas", "Primer día con horas", "Estatus"].map((h) => <th key={h} style={{ padding: "8px 10px", borderBottom: `1px solid ${T.line}`, whiteSpace: "nowrap" }}>{h}</th>)}
+              </tr></thead>
+              <tbody>
+                {lista.map((e) => {
+                  const f = empFaltantes(e);
+                  return (
+                    <tr key={e.id} className="rowbtn" onClick={() => abrir(e)} style={{ cursor: "pointer" }}>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}`, color: T.bad, fontWeight: 800, width: 20 }} title={f.length ? `Falta: ${f.join(", ")}` : ""}>{f.length ? "!" : ""}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}`, color: T.muted }}>{e.id}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}`, fontWeight: 600 }}>{e.nombre}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}` }}>{e.cargo || "—"}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}` }}>{e.area}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}`, whiteSpace: "nowrap" }}>{e.nominas} ({e.primeraNomina}–{e.ultimaNomina})</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}`, whiteSpace: "nowrap" }}>{fechaCortaEmp(e.primerDiaConHoras)}</td>
+                      <td style={{ padding: "7px 10px", borderBottom: `1px solid ${T.lineSoft}`, color: e.estatus === "activo" ? T.ok : e.estatus === "baja" ? T.bad : T.warn, fontWeight: 600 }}>{(EMP_ESTATUS.find(([v]) => v === e.estatus) || [, e.estatus])[1]}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+const AG_DIA = 86400000;
+const agFecha = (s) => (s ? new Date(`${s}T00:00:00`) : null);
+const agCalculo = (f) => {
+  if (f.excluir) return { base: null, ing: null, dias: null, dAg: null, ag: null, efectivo: null, excluido: true };
+  const usaA = f.fuente === "A";
+  const base = f.sueldoUsado != null ? f.sueldoUsado : (usaA ? (f.sueldoArchivo ?? f.sueldoNomina) : (f.sueldoNomina ?? f.sueldoArchivo));
+  const corte = f.corteFijo || (usaA ? f.corte : "2026-12-31"); // corteFijo: quien dejó de trabajar antes del 31-dic (p. ej. Pamela, 30-sep)
+  const antes = !usaA && f.desdeAntes;
+  const ing = antes ? null : usaA ? (f.ingresoFijo || f.ingresoArchivo) : (f.ingresoNominas || f.ingresoArchivo);
+  if (base == null || (!antes && !ing)) return { base, ing, dias: null, dAg: null, ag: null, efectivo: null };
+  const dias = antes ? 365 : Math.max(0, Math.min(365, Math.round((agFecha(corte) - agFecha(ing)) / AG_DIA)));
+  const dAg = (15 / 365) * dias;
+  const ag = Math.round((base / 7) * dAg * 100) / 100;
+  return { base, ing, antes, dias, dAg, ag, efectivo: Math.round((ag - (f.fiscal || 0) - (f.adelanto || 0)) * 100) / 100 };
+};
+
+function AguinaldoRH() {
+  const [doc, setDoc] = useState(undefined);
+  const [msg, setMsg] = useState("");
+  const [q, setQ] = useState("");
+  const [soloAlertas, setSoloAlertas] = useState(false);
+  const leer = () => apiFetch("/api/collections/rh_aguinaldo").then(async (r) => { const d = await r.json().catch(() => null); if (!r.ok || !Array.isArray(d)) throw new Error(d?.error || "No se pudo leer"); setDoc(d.find((x) => x.id === "2026") || null); }).catch((e) => { setDoc(null); setMsg(e.message); });
+  useEffect(() => { leer(); }, []);
+  const cargar = async (reemplazar) => { const r = await apiFetch("/api/admin/rh/cargar-aguinaldo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ reemplazar: !!reemplazar }) }); const d = await r.json().catch(() => null); if (!r.ok) { setMsg(d?.error || "No se pudo cargar"); return; } await leer(); };
+  const guardarDoc = async (nuevo) => {
+    setDoc(nuevo);
+    const r = await apiFetch("/api/collections/rh_aguinaldo/2026", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...nuevo, editadoPor: getUsername(), editadoEn: new Date().toISOString() }) });
+    if (!r.ok) setMsg("No se pudo guardar el último cambio.");
+  };
+  const cambiar = (fila, cambio) => guardarDoc({ ...doc, filas: doc.filas.map((f, i) => (`${f.fila}-${i}` === fila ? { ...f, ...cambio } : f)) });
+
+  if (doc === undefined) return <div style={{ color: T.muted, fontSize: 13 }}>Cargando…</div>;
+  if (doc === null) return (
+    <div style={{ ...sx.repCard, display: "grid", gap: 10, maxWidth: 560 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 600 }}>Todavía no está cargado el aguinaldo 2026.</div>
+      <div style={{ fontSize: 12.5, color: T.muted }}>Carga las 77 filas del archivo de la empresa, ya cruzadas con las nóminas. No pisa nada si ya existe.</div>
+      <div><button className="actbtn" onClick={() => cargar(false)} style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>Cargar aguinaldo 2026</button></div>
+      {msg && <div style={{ fontSize: 12, color: T.bad }}>{msg}</div>}
+    </div>
+  );
+
+  const filas = doc.filas.map((f, i) => ({ f, k: `${f.fila}-${i}`, c: agCalculo(f) }));
+  const ql = q.trim().toLowerCase();
+  const alerta = ({ f, c }) => !!f.obs || c.ag == null || (f.aguinaldoArchivo != null && c.ag != null && Math.abs(c.ag - f.aguinaldoArchivo) > 1);
+  const vis = filas.filter((x) => (!ql || `${x.f.nombre} ${x.f.cargo}`.toLowerCase().includes(ql)) && (!soloAlertas || alerta(x)));
+  const suma = (fn) => filas.reduce((a, x) => a + (fn(x) || 0), 0);
+  const tAg = suma((x) => x.c.ag), tArch = suma((x) => x.f.aguinaldoArchivo), tFis = suma((x) => x.f.fiscal), tAde = suma((x) => x.f.adelanto), tEf = suma((x) => x.c.efectivo);
+  const mm = (v) => (v == null ? "" : money(v));
+  const columnasAg = [
+    { titulo: "Nombre", valor: (x) => x.f.nombre }, { titulo: "Cargo", valor: (x) => x.f.cargo || "" },
+    { titulo: "Sueldo base semanal", valor: (x) => mm(x.c.base) }, { titulo: "Fecha de ingreso usada", valor: (x) => fechaCortaEmp(x.c.ing) },
+    { titulo: "Días", valor: (x) => x.c.dias ?? "" }, { titulo: "Días de aguinaldo", valor: (x) => (x.c.dAg == null ? "" : x.c.dAg.toFixed(2)) },
+    { titulo: "Aguinaldo", valor: (x) => mm(x.c.ag) }, { titulo: "Aguinaldo del archivo", valor: (x) => mm(x.f.aguinaldoArchivo) },
+    { titulo: "Diferencia", valor: (x) => (x.f.aguinaldoArchivo != null && x.c.ag != null ? mm(x.c.ag - x.f.aguinaldoArchivo) : "") },
+    { titulo: "Fiscal (transferencia)", valor: (x) => mm(x.f.fiscal) }, { titulo: "Adelanto", valor: (x) => mm(x.f.adelanto) },
+    { titulo: "Efectivo (diferencia)", valor: (x) => mm(x.c.efectivo) }, { titulo: "Observaciones", valor: (x) => x.f.obs || "" },
+  ];
+  const th = { padding: "7px 8px", borderBottom: `1px solid ${T.line}`, whiteSpace: "nowrap", textAlign: "left", color: T.muted, fontSize: 10.5, textTransform: "uppercase" };
+  const td = { padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, fontSize: 12 };
+  const num = { ...td, textAlign: "right", whiteSpace: "nowrap" };
+  const inp = { ...sx.sel, fontSize: 12, padding: "3px 6px", width: 80, textAlign: "right" };
+  return (
+    <div>
+      <PrintHeader titulo="Aguinaldo 2026" />
+      <div style={sx.cards4}>
+        <Metric big={money(Math.round(tAg))} label="Aguinaldo (cálculo propio)" sub={`${filas.filter((x) => x.c.ag != null).length} con cálculo`} accent={T.ink} />
+        <Metric big={money(Math.round(tArch))} label="Según el archivo" sub="de la empresa" accent={T.inkSoft} />
+        <Metric big={money(Math.round(tFis))} label="A pagar por transferencia (fiscal)" sub={`adelantos ${money(Math.round(tAde))}`} accent={T.brand} />
+        <Metric big={money(Math.round(tEf))} label="A pagar en efectivo (diferencia)" sub="aguinaldo − fiscal − adelanto" accent={T.warn} />
+      </div>
+      <p style={{ fontSize: 12, color: T.muted, margin: "12px 0" }}>Cálculo propio con datos de las nóminas: aguinaldo = sueldo base semanal de su última nómina ÷ 7 × 15/365 × días, del primer día con horas de su último periodo continuo al 31-dic (máximo 365; quien ya trabajaba desde antes de la nómina 1 cuenta 365). Fiscal (se paga por transferencia) es lo único que se toma del archivo; el resto del aguinaldo (que se paga en efectivo, la diferencia) se calcula aquí. Faltas e incapacidades no restan días (pendiente de confirmar). En "Calcula con": N = nóminas, A = datos del archivo de la empresa. Puedes cambiar el sueldo y todo se recalcula.</p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        <input placeholder="Buscar nombre o cargo" value={q} onChange={(e) => setQ(e.target.value)} className="sel" style={{ ...sx.sel, fontSize: 12.5, width: 220 }} />
+        <label style={{ fontSize: 12, color: T.inkSoft, display: "inline-flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={soloAlertas} onChange={(e) => setSoloAlertas(e.target.checked)} /> Solo con observaciones o diferencias</label>
+        <span style={{ fontSize: 11.5, color: T.muted, marginLeft: "auto" }}>{vis.length} de {filas.length}</span>
+        <button className="actbtn" onClick={() => { if (window.confirm("Esto vuelve a cargar el cálculo desde las nóminas y borra los cambios que hayas hecho a mano en esta pestaña. ¿Continuar?")) cargar(true); }} style={{ ...sx.actbtn, background: "#fff", color: T.ink, border: `1px solid ${T.line}` }}>Recalcular desde nóminas</button>
+        <AIExportMenu titulo="Aguinaldo 2026" columnas={columnasAg} filas={vis} />
+      </div>
+      {msg && <div style={{ fontSize: 12, color: T.bad, marginBottom: 8 }}>{msg}</div>}
+      <div style={{ overflowX: "auto" }}>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}>
+          <thead><tr>{["Nombre", "Cargo", "Sueldo base sem.", "Ingreso archivo", "Ingreso nóminas", "Calcula con", "Días", "Días aguinaldo", "Aguinaldo", "Archivo", "Dif.", "Fiscal (transfer.)", "Adelanto", "Efectivo (dif.)", "Observaciones"].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+          <tbody>
+            {vis.map(({ f, c, k }) => {
+              const dif = f.aguinaldoArchivo != null && c.ag != null ? c.ag - f.aguinaldoArchivo : null;
+              return (
+                <tr key={k}>
+                  <td style={{ ...td, fontWeight: 600 }}>{f.nombre}</td>
+                  <td style={td}>{f.cargo || "—"}</td>
+                  <td style={num}><input type="number" value={c.base ?? ""} onChange={(e) => cambiar(k, { sueldoUsado: e.target.value === "" ? null : Number(e.target.value) })} className="sel" style={inp} /></td>
+                  <td style={td}>{fechaCortaEmp(f.ingresoArchivo)}</td>
+                  <td style={td}>{f.desdeAntes ? "desde antes" : fechaCortaEmp(f.ingresoNominas)}</td>
+                  <td style={td}>{f.excluir ? "sin aguinaldo" : <select value={f.fuente} onChange={(e) => cambiar(k, { fuente: e.target.value })} className="sel" style={{ ...sx.sel, fontSize: 12, padding: "3px 4px", width: 50 }}><option value="A">A</option><option value="N">N</option></select>}</td>
+                  <td style={num}>{c.dias ?? "—"}</td>
+                  <td style={num}>{c.dAg == null ? "—" : c.dAg.toFixed(2)}</td>
+                  <td style={{ ...num, fontWeight: 700 }}>{c.ag == null ? "—" : money(c.ag)}</td>
+                  <td style={num}>{f.aguinaldoArchivo == null ? "—" : money(f.aguinaldoArchivo)}</td>
+                  <td style={{ ...num, color: dif != null && Math.abs(dif) > 1 ? T.bad : T.muted }}>{dif == null ? "—" : money(dif)}</td>
+                  <td style={num}>{f.fiscal ? money(f.fiscal) : "—"}</td>
+                  <td style={num}>{f.adelanto ? money(f.adelanto) : "—"}</td>
+                  <td style={{ ...num, fontWeight: 600 }}>{c.efectivo == null ? "—" : money(c.efectivo)}</td>
+                  <td style={{ ...td, color: T.bad, fontSize: 11, minWidth: 220 }}>{f.obs}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function EmpleadoFicha({ e, hist, cargandoHist, onGuardar, onVolver }) {
+  const [f, setF] = useState({ ingresoConfirmado: e.ingresoConfirmado || "", horario: e.horario || "", estatus: e.estatus || "activo", fechaBaja: e.fechaBaja || "", motivoBaja: e.motivoBaja || "", notas: e.notas || "", cargo: e.cargo || "" });
+  const [ok, setOk] = useState("");
+  const cambio = Object.keys(f).some((k) => (f[k] || "") !== (e[k] || ""));
+  const num = (v) => (typeof v === "number" ? v : null);
+  const fm = (v) => (num(v) === null ? "—" : money(v));
+  const pegar = async () => { const r = await onGuardar({ ...e, ...f }); setOk(r ? "Guardado" : ""); };
+  const lbl = { fontSize: 11.5, color: T.muted, display: "grid", gap: 4 };
+  const falta = empFaltantes({ ...e, ...f });
+  return (
+    <div>
+      <div style={sx.h1row}><h1 style={sx.h1}>{e.nombre}</h1><span style={{ fontSize: 12, color: T.muted }}>{e.id}</span><button onClick={onVolver} className="navbtn" style={{ ...sx.navbtn, marginLeft: "auto" }}>‹ Lista</button></div>
+      {falta.length > 0 && <div style={{ fontSize: 12, color: T.bad, marginBottom: 10 }}>! Falta: {falta.join(", ")}</div>}
+      <div style={{ ...sx.repCard, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
+        <div style={lbl}>Sucursal / área (última)<strong style={{ color: T.ink, fontSize: 13 }}>{e.area}</strong></div>
+        <div style={lbl}>Sucursales por las que pasó<strong style={{ color: T.ink, fontSize: 13 }}>{(e.areas || []).join(", ") || "—"}</strong></div>
+        <div style={lbl}>Nóminas<strong style={{ color: T.ink, fontSize: 13 }}>{e.nominas} ({e.primeraNomina} a {e.ultimaNomina})</strong></div>
+        <div style={lbl}>Primer día con horas (según nóminas)<strong style={{ color: T.ink, fontSize: 13 }}>{fechaCortaEmp(e.primerDiaConHoras)}</strong></div>
+        <div style={lbl}>Último día con horas<strong style={{ color: T.ink, fontSize: 13 }}>{fechaCortaEmp(e.ultimoDiaConHoras)}</strong></div>
+        <div style={lbl}>Sueldo base (última nómina)<strong style={{ color: T.ink, fontSize: 13 }}>{fm(e.sueldoBase)}</strong></div>
+        <label style={lbl}>Cargo<input className="sel" style={{ ...sx.sel, fontSize: 12.5 }} value={f.cargo} onChange={(ev) => setF({ ...f, cargo: ev.target.value })} /></label>
+        <label style={lbl}>Fecha de ingreso confirmada<input type="date" className="sel" style={{ ...sx.sel, fontSize: 12.5 }} value={f.ingresoConfirmado} onChange={(ev) => setF({ ...f, ingresoConfirmado: ev.target.value })} /></label>
+        <label style={lbl}>Horario<input className="sel" style={{ ...sx.sel, fontSize: 12.5 }} placeholder="Ej. L-S 8:00 a 17:00" value={f.horario} onChange={(ev) => setF({ ...f, horario: ev.target.value })} /></label>
+        <label style={lbl}>Estatus<select className="sel" style={{ ...sx.sel, fontSize: 12.5 }} value={f.estatus} onChange={(ev) => setF({ ...f, estatus: ev.target.value })}>{EMP_ESTATUS.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>
+        {f.estatus === "baja" && <label style={lbl}>Fecha de baja<input type="date" className="sel" style={{ ...sx.sel, fontSize: 12.5 }} value={f.fechaBaja} onChange={(ev) => setF({ ...f, fechaBaja: ev.target.value })} /></label>}
+        {f.estatus === "baja" && <label style={lbl}>Motivo<input className="sel" style={{ ...sx.sel, fontSize: 12.5 }} value={f.motivoBaja} onChange={(ev) => setF({ ...f, motivoBaja: ev.target.value })} /></label>}
+        <label style={{ ...lbl, gridColumn: "1 / -1" }}>Notas<textarea className="sel" rows={2} style={{ ...sx.sel, fontSize: 12.5, fontFamily: "inherit" }} value={f.notas} onChange={(ev) => setF({ ...f, notas: ev.target.value })} /></label>
+        <div style={{ gridColumn: "1 / -1", display: "flex", gap: 10, alignItems: "center" }}>
+          <button className="actbtn" disabled={!cambio} onClick={pegar} style={{ ...sx.actbtn, background: cambio ? T.ink : T.line, color: cambio ? "#fff" : T.muted }}>Guardar cambios</button>
+          {ok && !cambio && <span style={{ fontSize: 12, color: T.ok }}>{ok}</span>}
+        </div>
+      </div>
+      <h2 style={{ fontSize: 14, margin: "20px 0 8px" }}>Renglones por nómina</h2>
+      {cargandoHist ? <div style={{ fontSize: 12.5, color: T.muted }}>Cargando…</div> : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
+            <thead><tr style={{ textAlign: "left", color: T.muted, fontSize: 10.5, textTransform: "uppercase" }}>
+              {["Nómina", "Del", "Al", "Sucursal / área", "Cargo", "Horas", "Total a pagar", "Sueldo final", "Depósito"].map((h) => <th key={h} style={{ padding: "6px 8px", borderBottom: `1px solid ${T.line}`, whiteSpace: "nowrap" }}>{h}</th>)}
+            </tr></thead>
+            <tbody>
+              {hist.map((r, i) => (
+                <tr key={i}>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}` }}>{r.nomina}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, whiteSpace: "nowrap" }}>{fechaCortaEmp(r.desde)}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, whiteSpace: "nowrap" }}>{fechaCortaEmp(r.hasta)}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}` }}>{r.area}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}` }}>{r.cargo || "—"}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, textAlign: "right" }}>{num(r.datos?.total_horas) === null ? "—" : r.datos.total_horas}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, textAlign: "right" }}>{fm(r.datos?.total_pagar)}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, textAlign: "right" }}>{fm(r.datos?.sueldo_final)}</td>
+                  <td style={{ padding: "5px 8px", borderBottom: `1px solid ${T.lineSoft}`, textAlign: "right" }}>{fm(r.datos?.deposito)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -12753,6 +13147,7 @@ function CHHome({ onEnter, cuadro, banco }) {
   ];
 
   const metricas = {
+    empleados2026: { big: "230", label: "empleados registrados en 2026", col: T.ink },
     cuadro: { big: String(plantilla), label: "colaboradores en plantilla", col: T.ink },
     banco: { big: String((banco || []).length), label: "candidatos disponibles", col: T.brand },
     expedientes: { big: String(PLANTILLA_CH.length), label: "colaboradores con ficha", col: T.ink },
@@ -12775,7 +13170,7 @@ function CHHome({ onEnter, cuadro, banco }) {
     { big: String(bMunis.length), label: bMunis.length === 1 ? "municipio" : "municipios" },
   ];
 
-  const restantes = CH_SECCIONES.filter((s) => s.key !== "incorporacion" && s.key !== "banco");
+  const restantes = CH_SECCIONES.filter((s) => s.key !== "incorporacion" && s.key !== "banco" && (!s.soloDuenos || DUENOS_FRONT.has(getUsername())));
 
   return (
     <div>
@@ -15005,7 +15400,7 @@ const ESTADO_COT_OK = "Autorizada";
 const ESTADO_COT_NO = "Rechazada";
 // Quién puede autorizar o rechazar una cotización. Los demás solo capturan. El servidor aplica la misma
 // regla (AUTORIZAN_COTIZACIONES en server.js): para cambiar quién autoriza, edita las dos listas.
-const AUTORIZAN_COT = ["administrador_ricardo", "administrador_ramiro", "administrador_carlos"];
+const AUTORIZAN_COT = ["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"];
 const estadoCot = (c) => c.estado || ESTADO_COT;
 const colorEstadoCot = (c) => (estadoCot(c) === ESTADO_COT_OK ? { color: T.ok, bg: T.okSoft } : estadoCot(c) === ESTADO_COT_NO ? { color: T.bad, bg: T.badSoft } : { color: T.warn, bg: T.warnSoft });
 // Cotizaciones del formato anterior (proveedor + productos) se leen como renglones de tienda.

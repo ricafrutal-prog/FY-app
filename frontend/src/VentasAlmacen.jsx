@@ -6,7 +6,7 @@ import { adivinarMapeoVentas, filasAVentas, separarNuevasVentas, normTxt, idDocV
 
 // Control financiero › Ventas de almacén. Se sube el reporte del sistema actual; de aquí se alimenta Cuentas por cobrar.
 const C = { ink: "#16161B", muted: "#8C8C97", line: "#E6E3DB", brand: "#0F6E66", bad: "#D6453F", warn: "#B7791F", ok: "#1B7F4C", soft: "#F4F2EC" };
-const DUENOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos"]);
+const DUENOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"]);
 const campo = { padding: "7px 8px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 12.5, fontFamily: "inherit", background: "#fff", boxSizing: "border-box", width: "100%", minWidth: 0 };
 const btn = (peligro, lleno, off) => ({ border: lleno ? "none" : `1px solid ${peligro ? C.bad : C.line}`, background: lleno ? (off ? C.line : C.brand) : "#fff", color: lleno ? (off ? C.muted : "#fff") : peligro ? C.bad : C.ink, fontSize: 12, fontWeight: 600, padding: "6px 14px", borderRadius: 8, cursor: off ? "not-allowed" : "pointer", fontFamily: "inherit" });
 const card = { background: "#fff", border: `1px solid ${C.line}`, borderRadius: 12, padding: "14px 16px" };

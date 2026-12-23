@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { X, Trash2 } from "lucide-react";
+import { X } from "lucide-react";
 import { apiFetch } from "./auth";
 import { usePersistedList } from "./hooks/persistence";
 import { DIAS_RUTA, RUTA_POR_DEFECTO, rutaCoincide } from "./rutaCortes";
@@ -35,14 +35,15 @@ export default function RutaCortesModal({ onCerrar }) {
   // "Borrar" quita la sucursal de ESTA lista (y de Conciliación); no la borra del catálogo
   // de la plataforma. Se guarda como "oculta" para que no vuelva a salir del catálogo.
   const borrar = (f) => {
-    if (!window.confirm(`¿Seguro que quieres borrar "${f.nombre}" de esta lista?\n\nDejará de aparecer aquí y en Conciliación. No se borra de la plataforma (Recepción de Cortes, Nómina, etc.) ni se pierden recepciones ya capturadas. Puedes restaurarla después desde "Sucursales borradas".`)) return;
+    if (!window.confirm(`¿Dar de baja "${f.nombre}"?\n\nPasará al apartado "Baja" y dejará de aparecer aquí y en Conciliación. No se elimina de la plataforma ni se pierden recepciones ya capturadas. Puedes reactivarla desde "Baja".`)) return;
+    const fechaBaja = new Date().toISOString().slice(0, 10);
     setRuta((prev) => {
       const i = prev.findIndex((it) => it.nombre === f.nombre);
-      if (i >= 0) return prev.map((it, j) => (j === i ? { ...it, dias: {}, oculta: true } : it));
-      return [...prev, { nombre: f.nombre, alias: [], dias: {}, oculta: true }];
+      if (i >= 0) return prev.map((it, j) => (j === i ? { ...it, diasAnteriores: it.dias, dias: {}, oculta: true, fechaBaja } : it));
+      return [...prev, { nombre: f.nombre, alias: [], dias: {}, oculta: true, fechaBaja }];
     });
   };
-  const restaurar = (nombre) => setRuta((prev) => prev.map((it) => (it.nombre === nombre ? { ...it, oculta: false } : it)));
+  const restaurar = (nombre) => setRuta((prev) => prev.map((it) => (it.nombre === nombre ? { ...it, oculta: false, dias: it.diasAnteriores || it.dias || {}, fechaBaja: undefined } : it)));
   const borradas = ruta.filter((it) => it.oculta);
   const ponerCortes = (f, wd, v) => cambiar(f.nombre, { ...f.dias, [wd]: Math.max(1, Math.min(99, Number(v) || 1)) });
 
@@ -52,9 +53,6 @@ export default function RutaCortesModal({ onCerrar }) {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <div style={{ fontWeight: 700, fontSize: 15, color: T.ink }}>Días de recolección de cortes</div>
           <button onClick={onCerrar} style={{ background: "none", border: "none", cursor: "pointer", lineHeight: 0 }}><X size={18} color={T.muted} /></button>
-        </div>
-        <div style={{ fontSize: 12, color: T.muted, marginTop: -6, lineHeight: 1.5 }}>
-          Marca qué días de la semana el chofer recoge los cortes de cada sucursal y cuántos cortes se esperan ese día. Una sucursal nueva del catálogo aparece aquí sin días: asígnale los suyos y la Conciliación la empieza a evaluar. Se guarda al momento.
         </div>
         <div style={{ display: "grid", gap: 6 }}>
           {filas.map((f) => (
@@ -74,23 +72,23 @@ export default function RutaCortesModal({ onCerrar }) {
                   );
                 })}
               </div>
-              <button onClick={() => borrar(f)} title="Borrar esta sucursal de la lista" style={{ background: "none", border: "none", cursor: "pointer", lineHeight: 0, padding: 4, alignSelf: "center" }}><Trash2 size={16} color="#D6453F" /></button>
+              <button onClick={() => borrar(f)} title="Dar de baja esta sucursal" style={{ border: `1px solid ${T.line}`, background: "transparent", cursor: "pointer", fontSize: 11.5, fontWeight: 600, color: "#D6453F", padding: "5px 10px", borderRadius: 8, fontFamily: "inherit", alignSelf: "center" }}>Dar de baja</button>
             </div>
           ))}
           {filas.length === 0 && <div style={{ fontSize: 12.5, color: T.muted }}>Cargando…</div>}
         </div>
         {borradas.length > 0 && (
-          <details style={{ fontSize: 12, color: T.muted }}>
-            <summary style={{ cursor: "pointer", fontWeight: 600 }}>Sucursales borradas ({borradas.length})</summary>
-            <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
+          <div style={{ fontSize: 12, color: T.muted }}>
+            <div style={{ fontWeight: 700, fontSize: 13, color: T.ink, marginBottom: 8 }}>Baja ({borradas.length})</div>
+            <div style={{ display: "grid", gap: 6 }}>
               {borradas.map((it) => (
                 <div key={it.nombre} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: T.paper, borderRadius: 8, padding: "6px 10px" }}>
-                  <span style={{ color: T.ink }}>{it.nombre}</span>
-                  <button onClick={() => restaurar(it.nombre)} style={{ border: `1px solid ${T.line}`, background: "#fff", borderRadius: 7, fontSize: 11.5, fontWeight: 600, padding: "3px 10px", cursor: "pointer", fontFamily: "inherit" }}>Restaurar</button>
+                  <span style={{ color: T.ink }}>{it.nombre}{it.fechaBaja ? <span style={{ color: T.muted }}> · baja {it.fechaBaja.split("-").reverse().join("/")}</span> : null}</span>
+                  <button onClick={() => restaurar(it.nombre)} style={{ border: `1px solid ${T.line}`, background: "transparent", color: T.ink, borderRadius: 7, fontSize: 11.5, fontWeight: 600, padding: "3px 10px", cursor: "pointer", fontFamily: "inherit" }}>Reactivar</button>
                 </div>
               ))}
             </div>
-          </details>
+          </div>
         )}
         <div style={{ fontSize: 11.5, color: T.muted }}>El número debajo de cada día son los cortes que se esperan ese día (por ejemplo 4, 3 o 7).</div>
         <div style={{ display: "flex", justifyContent: "flex-end" }}>

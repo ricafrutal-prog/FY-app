@@ -21,7 +21,7 @@ async function main() {
     await pool.end();
     process.exit(1);
   }
-  if (["administrador_ricardo", "administrador_ramiro", "administrador_carlos"].includes(u.username)) {
+  if (["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"].includes(u.username)) {
     console.log("Por seguridad, este script no borra cuentas de administrador.");
     await pool.end();
     process.exit(1);

@@ -86,9 +86,27 @@ const COLLECTIONS = new Set([
   "ventas_almacen",           // Ventas de almacén: un documento por mes con las ventas importadas del reporte
   "cxc_documentos",           // Cuentas por cobrar: un documento por mes de emisión con sus documentos y abonos
   "cotizaciones_almacen",     // Cotizaciones: solicitudes de compra con varias opciones (tiendas) para comparar precio
+  "rh_empleados",             // Capital Humano › Empleados 2026: una ficha por empleado con ID fijo (E001…)
+  "rh_nominas",               // Capital Humano › Empleados 2026: un documento por nómina con todos sus renglones (ligados al ID)
+  "rh_aguinaldo",             // Capital Humano › Empleados 2026 › Aguinaldo: un documento por año con una fila por empleado
+  "dp_investigaciones",       // Compras › Desarrollo de proveedores: un expediente por investigación (INV-0001…) con contactos, cotizaciones, pruebas, bitácora…
+  "dp_proveedores",           // Compras › Desarrollo de proveedores: directorio de proveedores reutilizable entre investigaciones
 ]);
-// Nóminas: mismo acceso que Tesorería (nivel alto y medio). El nivel medio puede capturar y
-// guardar borradores, pero no tocar una semana ya finalizada ni borrarla.
+// Desarrollo de proveedores: capturan las cuentas administrativas; NO se borra nada con actividad (solo DUENOS) y
+// aprobar/rechazar propuestas es solo de DUENOS (Jesús no autoriza sus propias propuestas).
+const DP_COLECCIONES = new Set(["dp_investigaciones", "dp_proveedores"]);
+const DP_DECISIONES = new Set(["Aprobada", "Rechazada", "Aprobada por Dirección"]);
+async function revisarDecisionDP(req, res) {
+  if (req.params.name !== "dp_investigaciones" || DUENOS.has(req.user?.username)) return true;
+  const item = req.body || {};
+  const previo = req.method === "POST" ? null : await getItem("dp_investigaciones", req.params.id);
+  const nuevas = (item.propuestas || []).map((p) => `${p.id}:${p.estado}`);
+  const viejas = new Set((previo?.propuestas || []).map((p) => `${p.id}:${p.estado}`));
+  const cambio = (item.propuestas || []).some((p) => DP_DECISIONES.has(p.estado) && !viejas.has(`${p.id}:${p.estado}`));
+  if (cambio) { res.status(403).json({ error: "Solo quien autoriza puede aprobar o rechazar una propuesta." }); return false; }
+  return true;
+}
+// Empleados y renglones de nómina 2026 (sueldos de todos): SOLO los dueños, para leer y para escribir.
 // Cotizaciones: capturan los administradores y Jesús; SOLO los dueños pueden autorizarlas, rechazarlas o reabrirlas
 // (cambiar "estado" o "autorizacion"). Mismo criterio que AUTORIZAN_COT en el frontend.
 const ESTADO_COT_PEND = "Pendiente de autorización";
@@ -102,6 +120,9 @@ async function revisarAutorizacionCotizacion(req, res, previo) {
   }
   return true;
 }
+const RH_COLECCIONES = new Set(["rh_empleados", "rh_nominas", "rh_aguinaldo"]);
+// Nóminas: mismo acceso que Tesorería (nivel alto y medio). El nivel medio puede capturar y
+// guardar borradores, pero no tocar una semana ya finalizada ni borrarla.
 const NOMINAS_COLECCIONES = new Set(["nominas_semanas"]);
 // Bancos: lo ven y capturan los niveles alto y medio. El nivel medio puede importar y clasificar movimientos, pero no borrar nada.
 const BANCOS_COLECCIONES = new Set(["bancos_cuentas", "bancos_movimientos", "cxc_clientes", "cxc_documentos", "proveedores", "ventas_almacen"]); // Bancos, Cuentas por cobrar y Proveedores comparten permisos
@@ -112,7 +133,7 @@ const AREAS_PERSONAL = { oficina: "Oficina", almacen: "Almacén", produccion: "P
 // Tesorería: la ven y capturan los niveles alto y medio (administradores y Jesús). Editar o
 // borrar lo ya capturado es solo del nivel alto (desde Configuración de cuenta).
 const TESORERIA_COLECCIONES = new Set(["tesoreria_capturas", "tesoreria_saldo", "tesoreria_arqueos"]);
-const LISTS = new Set(["encargados_tesoreria", "categorias_tesoreria", "subcategorias_tesoreria", "detalles_tesoreria", "nombres_tesoreria", "conceptos_nomina_tesoreria", "conceptos_servicio_tesoreria", "estados_tesoreria", "nombresRecibeEfectivoAI","sucursalesAI", "nombresEntregaAI", "nombresRecibeAI", "terminacionesAI", "responsables_sucursal", "empleados_asistencia", "ruta_cortes"]);
+const LISTS = new Set(["encargados_tesoreria", "categorias_tesoreria", "subcategorias_tesoreria", "detalles_tesoreria", "nombres_tesoreria", "conceptos_nomina_tesoreria", "conceptos_servicio_tesoreria", "estados_tesoreria", "nombresRecibeEfectivoAI","sucursalesAI", "nombresEntregaAI", "nombresRecibeAI", "terminacionesAI", "responsables_sucursal", "empleados_asistencia", "ruta_cortes", "sucursalesAI_baja", "dp_config"]);
 // Listas que un usuario "sucursal" puede LEER (nunca reemplazar/borrar toda
 // la lista — eso lo hace el admin desde Gestión). Por ejemplo el catálogo de
 // responsables que aparece como selector al capturar un corte.
@@ -176,6 +197,17 @@ function checkListRole(req, res, next) {
 // botones en la pantalla).
 // SOLO_NOMINAS (auth.js): cuentas de nivel bajo que solo usan Nóminas, con los permisos del nivel medio dentro de Nóminas.
 function checkCollectionRole(req, res, next) {
+  if (DP_COLECCIONES.has(req.params.name)) {
+    if (req.user.role !== "admin") return res.status(403).json({ error: "No tienes permiso para esto" });
+    if (req.method === "DELETE" && !DUENOS.has(req.user?.username)) return res.status(403).json({ error: "Los registros con actividad no se eliminan." });
+    if (req.method === "GET" || req.method === "DELETE") return next();
+    revisarDecisionDP(req, res).then((ok) => { if (ok) next(); }).catch(() => res.status(500).json({ error: "Error del servidor" }));
+    return;
+  }
+  if (RH_COLECCIONES.has(req.params.name)) {
+    if (req.user.role !== "admin" || !DUENOS.has(req.user?.username)) return res.status(403).json({ error: "No tienes permiso para esto" });
+    return next();
+  }
   if (NOMINAS_COLECCIONES.has(req.params.name)) {
     const u = req.user?.username;
     const denegar = () => res.status(403).json({ error: "No tienes permiso para esto" });
@@ -319,7 +351,7 @@ app.post("/api/auth/logout", requireAuth, asyncRoute(async (req, res) => {
 // botón en pantalla es solo comodidad.
 const SUPERADMIN = process.env.SUPERADMIN_USERNAME || "administrador_ricardo";
 // Cuentas "dueño": administrador_ricardo y administrador_ramiro tienen los mismos permisos.
-const DUENOS = new Set([SUPERADMIN, "administrador_ricardo", "administrador_ramiro", "administrador_carlos"]);
+const DUENOS = new Set([SUPERADMIN, "administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"]);
 function requireSuperAdmin(req, res, next) {
   if (!DUENOS.has(req.user?.username)) return res.status(403).json({ error: "No tienes permiso para esto" });
   next();
@@ -332,6 +364,105 @@ app.post("/api/admin/sesiones/:username/cerrar", requireAuth, requireSuperAdmin,
   if (req.params.username === req.user.username) return res.status(400).json({ error: "Para cerrar tu propia sesión usa \"Cerrar sesión\"." });
   await cerrarSesion(req.params.username);
   res.json({ ok: true });
+}));
+
+// Carga inicial de empleados y renglones de nómina 2026 (nóminas 1 a 48) desde backend/seed/.
+// Solo dueños. Nunca pisa lo que ya existe: si una ficha o una nómina ya está guardada se salta,
+// así lo que se haya corregido a mano en la plataforma no se pierde si se vuelve a pulsar.
+app.post("/api/admin/rh/cargar-2026", requireAuth, requireSuperAdmin, asyncRoute(async (req, res) => {
+  const leer = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, "seed", n), "utf8"));
+  const empleados = leer("rh_empleados_2026.json");
+  const renglones = leer("rh_renglones_2026.json");
+  let nuevosEmp = 0, nuevasNom = 0;
+  for (const e of empleados) {
+    if (await getItem("rh_empleados", e.id)) continue;
+    await upsertItem("rh_empleados", e.id, { ...e, ingresoConfirmado: "", horario: "", fechaBaja: "", motivoBaja: "", notas: "", creadoPor: req.user.username, creadoEn: new Date().toISOString() });
+    nuevosEmp++;
+  }
+  const porNomina = new Map();
+  for (const r of renglones) { if (!porNomina.has(r.nomina)) porNomina.set(r.nomina, []); porNomina.get(r.nomina).push(r); }
+  for (const [n, rens] of [...porNomina.entries()].sort((a, b) => a[0] - b[0])) {
+    const id = `N${String(n).padStart(2, "0")}`;
+    if (await getItem("rh_nominas", id)) continue;
+    await upsertItem("rh_nominas", id, { id, nomina: n, desde: rens[0].desde, hasta: rens[0].hasta, renglones: rens });
+    nuevasNom++;
+  }
+  await registrarBitacora({ usuario: req.user.username, rol: req.user.role, accion: "crear", coleccion: "rh_empleados", itemId: "carga-2026", resumen: `Carga inicial 2026: ${nuevosEmp} empleados y ${nuevasNom} nóminas`, cambios: null }).catch(() => {});
+  res.json({ empleadosNuevos: nuevosEmp, nominasNuevas: nuevasNom, empleadosTotal: empleados.length, nominasTotal: porNomina.size });
+}));
+
+// Pasa los empleados de rh_empleados a la lista de Alta de personal (empleados_asistencia): nombre completo,
+// puesto, sucursal (o Oficina / Almacén / Producción) y sueldo base semanal. Lo demás (apellidos separados,
+// horario, días) se completa después. No duplica: si el nombre ya está dado de alta solo le liga el ID.
+// Las sucursales de las nóminas se emparejan con las de la plataforma; las que no se reconozcan se devuelven
+// en "sinMapa" (409) para que el dueño elija a cuál corresponde y se vuelva a enviar con "mapa".
+const NORM_RH = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+const AREA_A_TIPO_RH = { OFICINA: "oficina", ALMACEN: "almacen", PRODUCCION: "produccion" };
+const ALIAS_SUC_RH = { PUENTES: "LAS PUENTES", REPUBLICA: "REPUBLICA MEXICANA", WALMART: "WALMART SAN SEBASTIAN", CADEREYTA: "SORIANA CADEREYTA", "MONTES BERNESES": "BERNESES", JUAREZ: "JUAREZ CENTRO", ESCOBEDO: "ESCOBEDO LINEAL", COLON: "COLON CENTRO", "APODACA 2": "S APODACA 2", "APODACA 3": "S APODACA 3" };
+const TITULO_RH = (s) => String(s || "").toLowerCase().replace(/(^|\s)(\S)/g, (_, a, b) => a + b.toUpperCase()).replace(/\s(De|Del|La|Las|Los|Y)(?=\s)/g, (m) => m.toLowerCase());
+app.post("/api/admin/rh/alta-personal", requireAuth, requireSuperAdmin, asyncRoute(async (req, res) => {
+  const emps = (await listCollection("rh_empleados")).sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  if (!emps.length) return res.status(400).json({ error: "Primero carga los empleados 2026." });
+  const sucs = (Array.isArray(await getList("sucursalesAI")) ? await getList("sucursalesAI") : []).filter((s) => typeof s === "string");
+  const porNorm = new Map(sucs.map((s) => [NORM_RH(s), s]));
+  const mapaUsuario = req.body?.mapa && typeof req.body.mapa === "object" ? req.body.mapa : {};
+  const destinoDe = (area) => {
+    if (AREA_A_TIPO_RH[area]) return { tipo: AREA_A_TIPO_RH[area], sucursal: AREAS_PERSONAL[AREA_A_TIPO_RH[area]] };
+    const elegido = mapaUsuario[area];
+    if (typeof elegido === "string" && sucs.includes(elegido)) return { tipo: "sucursal", sucursal: elegido };
+    const directo = porNorm.get(NORM_RH(area)) || porNorm.get(ALIAS_SUC_RH[area] || "");
+    return directo ? { tipo: "sucursal", sucursal: directo } : null;
+  };
+  const sinMapa = [...new Set(emps.filter((e) => !e.enAltaPersonal && !destinoDe(e.area)).map((e) => e.area))].sort();
+  if (sinMapa.length) return res.status(409).json({ error: "Hay sucursales que no se reconocen.", sinMapa, sucursales: sucs });
+  const lista = Array.isArray(await getList("empleados_asistencia")) ? await getList("empleados_asistencia") : [];
+  let nuevos = 0, yaEstaban = 0, bajas = 0, sinSueldo = 0;
+  for (const e of emps) {
+    if (e.enAltaPersonal) continue;
+    const d = destinoDe(e.area);
+    const nombre = TITULO_RH(e.nombre);
+    const existente = lista.find((x) => x && !x.rhId && NORM_RH(x.nombre) === NORM_RH(e.nombre) && x.sucursal === d.sucursal);
+    if (existente) { existente.rhId = e.id; yaEstaban++; }
+    else {
+      const baja = e.estatus === "revisar baja" || e.estatus === "baja";
+      const fechaBaja = baja ? (e.fechaBaja || e.ultimoDiaConHoras || "") : "";
+      const reg = { nombre, puesto: TITULO_RH(e.cargo), sucursal: d.sucursal, tipo: d.tipo, rhId: e.id, fechaAlta: e.ingresoConfirmado || e.primerDiaConHoras || new Date().toISOString().slice(0, 10) };
+      if (typeof e.sueldoBase === "number") reg.sueldoSemanal = Math.round(e.sueldoBase * 100) / 100; else sinSueldo++;
+      if (fechaBaja) { reg.fechaBaja = fechaBaja; reg.motivoBaja = "otro"; bajas++; }
+      lista.push(reg); nuevos++;
+    }
+    await upsertItem("rh_empleados", e.id, { ...e, enAltaPersonal: true });
+  }
+  await setList("empleados_asistencia", lista);
+  await registrarBitacora({ usuario: req.user.username, rol: req.user.role, accion: "crear", coleccion: "lista:empleados_asistencia", itemId: "empleados_asistencia", resumen: `Alta de personal desde nóminas 2026: ${nuevos} nuevos (${bajas} como baja), ${yaEstaban} ya estaban` }).catch(() => {});
+  res.json({ nuevos, yaEstaban, bajas, sinSueldo });
+}));
+
+// Aguinaldo 2026: carga las filas del archivo de la empresa ya validadas contra las nóminas. No pisa si ya existe.
+app.post("/api/admin/rh/cargar-aguinaldo", requireAuth, requireSuperAdmin, asyncRoute(async (req, res) => {
+  if (!req.body?.reemplazar && await getItem("rh_aguinaldo", "2026")) return res.json({ yaExistia: true });
+  const filas = JSON.parse(fs.readFileSync(path.join(__dirname, "seed", "rh_aguinaldo_2026.json"), "utf8"));
+  await upsertItem("rh_aguinaldo", "2026", { id: "2026", anio: 2026, filas, creadoPor: req.user.username, creadoEn: new Date().toISOString() });
+  res.json({ yaExistia: false, filas: filas.length });
+}));
+
+// Limpieza única: quita de Alta de personal las 9 personas que se dieron de alta a mano como prueba (tienen
+// horario capturado y su nombre está en esta lista). Si alguna ya estaba ligada a una ficha de nómina, esa ficha
+// vuelve a quedar "pendiente de alta" para que "Dar de alta en Alta de personal" la cree limpia desde las nóminas.
+const PRUEBAS_ALTA_RH = ["ALVARO FLORES PEREZ", "JUAN RAMOS FLORES", "CESAR CANTU SOLIS", "IRMA VALENTINA RAMIREZ ALVARADO", "ELIAS MORENO MORENO", "JESUS ALEJANDRO SEGURA SOLDEVILLA", "JESUS SEGURA SOLDEVILLA", "KATHIA EVELIN VILLACANA RUIZ", "CLAUDIA ELIZABETH MARTINEZ MORENO"];
+app.post("/api/admin/rh/quitar-pruebas", requireAuth, requireSuperAdmin, asyncRoute(async (req, res) => {
+  const lista = Array.isArray(await getList("empleados_asistencia")) ? await getList("empleados_asistencia") : [];
+  const quitar = lista.filter((e) => e && e.horaEntrada && PRUEBAS_ALTA_RH.includes(NORM_RH(e.nombre)));
+  const nueva = lista.filter((e) => !quitar.includes(e));
+  await setList("empleados_asistencia", nueva);
+  let reabiertos = 0;
+  for (const e of quitar) {
+    if (!e.rhId) continue;
+    const ficha = await getItem("rh_empleados", e.rhId);
+    if (ficha) { await upsertItem("rh_empleados", e.rhId, { ...ficha, enAltaPersonal: false }); reabiertos++; }
+  }
+  await registrarBitacora({ usuario: req.user.username, rol: req.user.role, accion: "borrar", coleccion: "lista:empleados_asistencia", itemId: "empleados_asistencia", resumen: `Quitó ${quitar.length} altas de prueba: ${quitar.map((e) => `${e.nombre} (${e.sucursal})`).join("; ")}` }).catch(() => {});
+  res.json({ quitados: quitar.map((e) => `${e.nombre} · ${e.sucursal}`), reabiertos });
 }));
 
 // Bitácora de cambios: quién creó, editó o eliminó qué y cuándo. Solo dueños.
@@ -434,6 +565,7 @@ const COLECCIONES_GLOBALES = new Set(["productos_inventario"]);
 
 // ---- Bitácora de cambios (quién hizo qué y cuándo). Nunca debe tumbar una petición: si falla, solo se avisa en el log. ----
 const ETIQUETA_COLECCION = {
+  dp_investigaciones: "Compras · Investigaciones de proveedores", dp_proveedores: "Compras · Directorio de proveedores",
   recepciones: "Cortes · Recepciones", conteos: "Cortes · Conteos", salidas: "Cortes · Entrega de efectivo", cuadres_auditoria: "Auditoría · Cuadres",
   gastos_descuentos_sucursal: "Sucursal · Gastos y descuentos", productos_inventario: "Inventarios · Productos", conteos_diarios_inventario: "Inventarios · Conteos diarios",
   asistencia_sucursal: "Nómina sucursales · Asistencia", entradas_inventario: "Inventarios · Entradas", ajustes_inventario: "Inventarios · Ajustes",
@@ -441,8 +573,9 @@ const ETIQUETA_COLECCION = {
   tesoreria_capturas: "Tesorería · Capturas", tesoreria_saldo: "Tesorería · Saldo y folios", tesoreria_arqueos: "Tesorería · Arqueos",
   nominas_semanas: "Nóminas · Semanas", bancos_cuentas: "Bancos · Cuentas", bancos_movimientos: "Bancos · Movimientos", proveedores: "Proveedores",
   cxc_clientes: "Clientes", ventas_almacen: "Ventas de almacén", cxc_documentos: "Cuentas por cobrar · Documentos", cotizaciones_almacen: "Cotizaciones",
+  rh_empleados: "Capital Humano · Empleados 2026", rh_nominas: "Capital Humano · Renglones de nómina 2026", rh_aguinaldo: "Capital Humano · Aguinaldo",
 };
-const IGNORAR_BITACORA = new Set(["borradores_conteo"]); // borradores que se guardan solos cada pocos segundos: harían ruido
+const IGNORAR_BITACORA = new Set(["borradores_conteo", "rh_nominas"]); // borradores que se guardan solos cada pocos segundos: harían ruido
 const IGNORAR_CAMPOS_BITACORA = new Set(["editadoPor", "editadoEn", "creadoEn", "creadoPor", "capturadoPor"]);
 const cortoBit = (v) => { const t = v == null || v === "" ? "vacío" : String(v); return t.length > 40 ? `${t.slice(0, 40)}…` : t; };
 function etiquetaItem(it) {
@@ -940,6 +1073,18 @@ function limpiarRecordatorio(r) {
   const hora = typeof r.hora === "string" && HORA_RE.test(r.hora) ? r.hora : "";
   return { dias: dias.length === 7 ? [] : dias, hora }; // [] = todos los días
 }
+// Los comentarios pueden tener respuestas (un hilo dentro del comentario), y estas a su vez otras: se guardan
+// en "respuestas" de cada comentario. Estas funciones buscan un comentario a cualquier profundidad.
+const MAX_NIVEL_RESPUESTAS = 6;
+function buscarMensaje(lista, id, nivel = 0) {
+  for (const m of lista) {
+    if (m.id === id) return { m, lista, nivel };
+    const r = buscarMensaje(m.respuestas || [], id, nivel + 1);
+    if (r) return r;
+  }
+  return null;
+}
+const contarMensajes = (lista) => lista.reduce((n, m) => n + 1 + contarMensajes(m.respuestas || []), 0);
 async function hiloPropio(req, res) {
   const h = await getItem(COLECCION_NOTAS, req.params.id);
   if (!h || h.owner !== req.user.username) { res.status(404).json({ error: "No se encontró el pendiente" }); return null; }
@@ -1009,15 +1154,18 @@ app.put("/api/notas/:id", requireAuth, soloOficina, asyncRoute(async (req, res) 
   if (typeof b.titulo === "string") h.titulo = b.titulo.trim().slice(0, 120);
   if (b.quitarRecordatorio) h.recordatorio = null;
   if (b.reabrir) { h.cerrado = false; h.cerradoEn = null; h.cerradoPor = null; }
-  h.actualizadoEn = new Date().toISOString();
+  if (typeof b.miDia === "boolean") h.miDia = b.miDia; // "Mi día": los pendientes en los que me concentro hoy
+  const soloMiDia = typeof b.miDia === "boolean" && Object.keys(b).length === 1;
+  if (!soloMiDia) h.actualizadoEn = new Date().toISOString();
   await upsertItem(COLECCION_NOTAS, h.id, h);
   res.json(h);
 }));
 // Marcar un comentario como hecho (o deshacer): cada comentario se marca por separado.
 app.put("/api/notas/:id/mensajes/:mid", requireAuth, soloOficina, asyncRoute(async (req, res) => {
   const h = await hiloPropio(req, res); if (!h) return;
-  const m = h.mensajes.find((x) => x.id === req.params.mid);
-  if (!m) return res.status(404).json({ error: "No se encontró el comentario" });
+  const enc = buscarMensaje(h.mensajes, req.params.mid);
+  if (!enc) return res.status(404).json({ error: "No se encontró el comentario" });
+  const m = enc.m;
   m.hecho = !!(req.body || {}).hecho;
   m.hechoEn = m.hecho ? new Date().toISOString() : null;
   await upsertItem(COLECCION_NOTAS, h.id, h);
@@ -1028,14 +1176,31 @@ app.put("/api/notas/:id/mensajes/:mid", requireAuth, soloOficina, asyncRoute(asy
 // recordatorio se quita con él.
 app.delete("/api/notas/:id/mensajes/:mid", requireAuth, soloOficina, asyncRoute(async (req, res) => {
   const h = await hiloPropio(req, res); if (!h) return;
-  const i = h.mensajes.findIndex((x) => x.id === req.params.mid);
-  if (i === -1) return res.status(404).json({ error: "No se encontró el comentario" });
-  if (h.mensajes.length <= 1) return res.status(400).json({ error: "Es el único comentario: para quitarlo elimina el pendiente completo." });
-  h.mensajes.splice(i, 1);
-  if (h.recordatorio && h.recordatorio.mensajeId === req.params.mid) { h.recordatorio = null; h.hechoFechas = []; }
+  const enc = buscarMensaje(h.mensajes, req.params.mid);
+  if (!enc) return res.status(404).json({ error: "No se encontró el comentario" });
+  const esRaiz = enc.lista === h.mensajes;
+  if (esRaiz && h.mensajes.length <= 1) return res.status(400).json({ error: "Es el único comentario: para quitarlo elimina el pendiente completo." });
+  enc.lista.splice(enc.lista.indexOf(enc.m), 1); // se va con todas sus respuestas
+  if (esRaiz && h.recordatorio && h.recordatorio.mensajeId === req.params.mid) { h.recordatorio = null; h.hechoFechas = []; }
   h.actualizadoEn = new Date().toISOString();
   await upsertItem(COLECCION_NOTAS, h.id, h);
   res.json(h);
+}));
+// Responder a un comentario (o a una respuesta): crea un hilo dentro de ese comentario.
+app.post("/api/notas/:id/mensajes/:mid/respuestas", requireAuth, soloOficina, asyncRoute(async (req, res) => {
+  const h = await hiloPropio(req, res); if (!h) return;
+  const texto = typeof req.body?.texto === "string" ? req.body.texto.trim() : "";
+  if (!texto || texto.length > 2000) return res.status(400).json({ error: "Escribe la respuesta (máximo 2000 caracteres)" });
+  if (h.cerrado) return res.status(400).json({ error: "Este pendiente ya terminó. Reábrelo si quieres seguir agregándole comentarios." });
+  const enc = buscarMensaje(h.mensajes, req.params.mid);
+  if (!enc) return res.status(404).json({ error: "No se encontró el comentario" });
+  if (enc.nivel >= MAX_NIVEL_RESPUESTAS) return res.status(400).json({ error: "Este hilo ya tiene demasiados niveles." });
+  if (contarMensajes(h.mensajes) >= 500) return res.status(400).json({ error: "Este hilo ya es muy largo" });
+  const ahora = new Date().toISOString();
+  enc.m.respuestas = [...(enc.m.respuestas || []), { id: randomUUID(), texto, fecha: ahora, autor: req.user.username, respuestas: [] }];
+  h.actualizadoEn = ahora;
+  await upsertItem(COLECCION_NOTAS, h.id, h);
+  res.status(201).json(h);
 }));
 app.put("/api/notas/:id/hecho-hoy", requireAuth, soloOficina, asyncRoute(async (req, res) => {
   const h = await hiloPropio(req, res); if (!h) return;

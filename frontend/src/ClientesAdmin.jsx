@@ -6,7 +6,7 @@ import { TIPOS_CXC } from "./cxcUtil";
 // Administración › Clientes: los clientes de Control financiero › Cuentas por cobrar (franquicias, sucursales propias,
 // empleados…), con sus días de crédito y su CLABE o número de cuenta. Colección "cxc_clientes".
 const C = { ink: "#16161B", muted: "#8C8C97", line: "#E6E3DB", paper: "#F1F3F2", brand: "#0F6E66", bad: "#D6453F", warn: "#B7791F" };
-const DUENOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos"]);
+const DUENOS = new Set(["administrador_ricardo", "administrador_ramiro", "administrador_carlos", "administrador_mateo"]);
 const campo = { padding: "7px 8px", borderRadius: 8, border: `1px solid ${C.line}`, fontSize: 12.5, fontFamily: "inherit", background: "#fff", boxSizing: "border-box", width: "100%", minWidth: 0 };
 const btn = (peligro, lleno) => ({ border: lleno ? "none" : `1px solid ${peligro ? C.bad : C.line}`, background: lleno ? C.brand : "#fff", color: lleno ? "#fff" : peligro ? C.bad : C.ink, fontSize: 12, fontWeight: 600, padding: "6px 14px", borderRadius: 8, cursor: "pointer", fontFamily: "inherit" });
 const Campo = ({ label, children }) => <div><div style={{ fontSize: 11, color: C.muted, marginBottom: 3 }}>{label}</div>{children}</div>;
