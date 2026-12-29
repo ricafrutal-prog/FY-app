@@ -20,7 +20,8 @@ const miUbicacion = () => new Promise((resolve, reject) => {
   navigator.geolocation.getCurrentPosition((p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude, precision: p.coords.accuracy }), () => reject(new Error("No se pudo leer la ubicación. Acepta el permiso de ubicación del navegador.")), { enableHighAccuracy: true, timeout: 20000 });
 });
 
-export default function Checador() {
+// `soloRed`: únicamente red y ubicación (Control financiero › Registro de asistencia).
+export default function Checador({ soloRed = false }) {
   const gestor = getRole() !== "sucursal";
   const [sucursales, setSucursales] = useState([]);
   const [sucursal, setSucursal] = useState("");
@@ -31,7 +32,7 @@ export default function Checador() {
 
   useEffect(() => {
     if (!gestor) return;
-    apiFetch("/api/lists/sucursalesAI").then((r) => r.json()).then((d) => { const l = ["Oficina", ...(Array.isArray(d) ? d : [])]; setSucursales(l); if (l.length) setSucursal((s) => s || l[0]); }).catch(() => {});
+    apiFetch("/api/lists/sucursalesAI").then((r) => r.json()).then((d) => { const l = ["Oficina", "Almacén", "Producción", ...(Array.isArray(d) ? d : [])]; setSucursales(l); if (l.length) setSucursal((s) => s || l[0]); }).catch(() => {});
   }, [gestor]);
 
   const cargar = useCallback(async () => {
@@ -49,8 +50,8 @@ export default function Checador() {
 
   return (
     <div>
-      <h1 style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 24, fontWeight: 600, margin: "0 0 4px", color: C.ink }}>Checador en el celular</h1>
-      <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 14 }}>El personal checa desde su celular con huella o rostro, conectado al Wi-Fi de la sucursal y estando en ella.</div>
+      <h1 style={{ fontFamily: "'Bricolage Grotesque', sans-serif", fontSize: 24, fontWeight: 600, margin: "0 0 4px", color: C.ink }}>{soloRed ? "Wi-Fi y ubicación" : "Checador en el celular"}</h1>
+      <div style={{ fontSize: 12.5, color: C.muted, marginBottom: 14 }}>{soloRed ? "El Wi-Fi y la ubicación desde donde se puede checar en cada lugar." : "El personal checa desde su celular con huella o rostro, conectado al Wi-Fi de la sucursal y estando en ella."}</div>
 
       {gestor && (
         <div style={{ marginBottom: 12 }}>
@@ -63,14 +64,14 @@ export default function Checador() {
 
       {datos && (
         <>
-          <div style={tarjeta}>
+          {!soloRed && <div style={tarjeta}>
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Liga para checar</div>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <code style={{ background: C.paper, padding: "6px 10px", borderRadius: 8, fontSize: 12.5 }}>{enlace}</code>
               <button onClick={() => navigator.clipboard?.writeText(enlace)} style={btn(false)}>Copiar</button>
             </div>
             <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>Cada empleado la abre en su celular (puede guardarla en la pantalla de inicio).</div>
-          </div>
+          </div>}
 
           <div style={tarjeta}>
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Red (Wi-Fi) de {sucNombre}</div>
@@ -121,7 +122,7 @@ export default function Checador() {
             <div style={{ fontSize: 11.5, color: C.muted, marginTop: 6 }}>Hazlo parado dentro de la sucursal. Solo se puede checar a menos de {cfg.radio} metros.</div>
           </div>
 
-          <div style={tarjeta}>
+          {!soloRed && <div style={tarjeta}>
             <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>Alta de huella o rostro del personal</div>
             {datos.empleados.length === 0 && <div style={{ fontSize: 12, color: C.muted }}>No hay personal dado de alta en esta sucursal.</div>}
             {datos.empleados.map((e) => (
@@ -140,7 +141,7 @@ export default function Checador() {
               </div>
             ))}
             <div style={{ fontSize: 11.5, color: C.muted, marginTop: 8 }}>El registro se hace desde el perfil de la sucursal, en "Checador del personal": el celular pide la huella o el rostro de cada persona. Aquí solo ves quién ya está dado de alta.</div>
-          </div>
+          </div>}
         </>
       )}
     </div>

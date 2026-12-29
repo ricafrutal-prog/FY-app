@@ -518,4 +518,7 @@ export function montarChecador(app, { requireAuth, getItem, upsertItem, deleteIt
     if (r.error) return res.status(r.status).json({ error: r.error });
     res.json(r.resultado);
   }));
+
+  // Lo que comparte con el checador por rostro (checador-rostro.js).
+  return { esGestor, configDe, redesAprobadas };
 }

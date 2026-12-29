@@ -17,6 +17,8 @@ import { jornadaNeta, DIAS_NOMINA, SUCURSAL_FUERA, AREAS_PERSONAL, esAreaFuera, 
 import { colorVisible, useModoOscuro } from "./coloresEstado";
 import VentasAlmacen from "./VentasAlmacen";
 import DesarrolloProveedores from "./DesarrolloProveedores";
+import RegistroAsistencia from "./RegistroAsistencia";
+import { useRostros, RostroAlta, RostroPersona, guardarRostro } from "./RostroPersonal";
 import { adivinarMapeo, mapeoAuto, filasAMovimientos, separarNuevos, mesDe, idDocMes, saldoCuenta, ultimoSaldoBanco, totalesMov } from "./bancosUtil";
 import { TIPOS_CXC, FORMAS_PAGO, calcDoc, resumenPorCliente, antiguedadCxc, totalesCxc, siguienteOC, primerDiaMes, ultimoDiaMes, mesAnteriorDe, regaliaDe, ventaDelMes, cobroGenerado, sincronizarVentasAlmacen, asignarAntiguosPrimero, subconjuntoExacto } from "./cxcUtil";
 import { registrarArqueo } from "./arqueoCompartido";
@@ -543,6 +545,7 @@ const DEPTOS = [
   { key: "ventas_almacen", nombre: "Ventas de almacén", iconName: "Warehouse", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "cuentas_cobrar", nombre: "Cuentas por cobrar", iconName: "HandCoins", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "nominas", nombre: "Nóminas", iconName: "Banknote", activo: true, soloUsuarios: true, grupo: "control" },
+  { key: "registro_asistencia", nombre: "Registro de asistencia", iconName: "ScanFace", activo: true, soloDuenos: true, grupo: "control" },
   { key: "cotizaciones", nombre: "Cotizaciones", iconName: "ShoppingCart", activo: true, soloUsuarios: true, grupo: "control" },
   { key: "control_interno", nombre: "Control interno", iconName: "ShieldAlert", activo: true, soloUsuarios: true, grupo: "control" },
 ];
@@ -552,8 +555,8 @@ const SOLO_NOMINAS = new Set(["bancos_alma"]);
 const soloNominas = () => SOLO_NOMINAS.has(getUsername());
 const puedeNominas = () => CONC_USUARIOS.has(getUsername()) || soloNominas();
 // Módulo "Control financiero": estos departamentos salieron de Gestión.
-const CONTROL_KEYS = ["auditoria_interna", "tesoreria", "bancos", "ventas_almacen", "cuentas_cobrar", "nominas", "cotizaciones", "control_interno", "desarrollo_proveedores"];
-const deptoVisible = (d) => (soloNominas() ? d.key === "nominas" : (!d.soloUsuarios || CONC_USUARIOS.has(getUsername())) && (!d.soloAdmin || getRole() === "admin"));
+const CONTROL_KEYS = ["auditoria_interna", "tesoreria", "bancos", "ventas_almacen", "cuentas_cobrar", "nominas", "registro_asistencia", "cotizaciones", "control_interno", "desarrollo_proveedores"];
+const deptoVisible = (d) => (soloNominas() ? d.key === "nominas" : (!d.soloUsuarios || CONC_USUARIOS.has(getUsername())) && (!d.soloAdmin || getRole() === "admin") && (!d.soloDuenos || DUENOS_FRONT.has(getUsername())));
 
 /* Roles con acceso limitado dentro de Gestión. Lo que no les toca se ve apagado y no
    responde al clic (sin candados ni avisos), y Cortes › Configuración no aparece.
@@ -874,7 +877,8 @@ export default function App({ onCerrarSesion }) {
       {dp === "nominas" && puedeNominas() && <Nominas onCerrarSesion={onCerrarSesion} />}
       {dp === "cotizaciones" && CONC_USUARIOS.has(getUsername()) && <CotizacionesPantalla onCerrarSesion={onCerrarSesion} />}
       {dp === "desarrollo_proveedores" && getRole() === "admin" && <DesarrolloProveedores onCerrarSesion={onCerrarSesion} AccountMenu={AccountMenu} sx={sx} T={T} />}
-      {dp !== "desarrollo_proveedores" && dp !== "nominas" && dp !== "cotizaciones" && dp !== "cuentas_cobrar" && dp !== "ventas_almacen" && dp !== "bancos" && dp !== "tesoreria" && dp !== "control_interno" && dp !== "inicio" && dp !== "ventas_sucursales" && dp !== "mantenimiento" && dp !== "franquicias" && dp !== "capital_humano" && dp !== "sucursales_propias" && dp !== "inventarios" && dp !== "video_vigilancia" && dp !== "remodelaciones" && dp !== "auditoria_interna" && dp !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === dp)} onCerrarSesion={onCerrarSesion} />}
+      {dp === "registro_asistencia" && DUENOS_FRONT.has(getUsername()) && <RegistroAsistencia onCerrarSesion={onCerrarSesion} AccountMenu={AccountMenu} AIExportMenu={AIExportMenu} PrintHeader={PrintHeader} sx={sx} T={T} />}
+      {dp !== "registro_asistencia" && dp !== "desarrollo_proveedores" && dp !== "nominas" && dp !== "cotizaciones" && dp !== "cuentas_cobrar" && dp !== "ventas_almacen" && dp !== "bancos" && dp !== "tesoreria" && dp !== "control_interno" && dp !== "inicio" && dp !== "ventas_sucursales" && dp !== "mantenimiento" && dp !== "franquicias" && dp !== "capital_humano" && dp !== "sucursales_propias" && dp !== "inventarios" && dp !== "video_vigilancia" && dp !== "remodelaciones" && dp !== "auditoria_interna" && dp !== "nomina_sucursales" && <DeptoPlaceholder depto={DEPTOS.find((d) => d.key === dp)} onCerrarSesion={onCerrarSesion} />}
       {dp === "mantenimiento" && (<>
 
       {/* barra superior */}
@@ -8718,7 +8722,7 @@ function DiasChips({ value, onChange }) {
 
 /* Horarios del personal: la hora de entrada y salida que le toca a cada persona.
    La sucursal no la ve; solo captura la hora real y el sistema compara. */
-function NominaHorarios({ empleados, sucursal, lista, onGuardar, onEliminar, onCerrar }) {
+function NominaHorarios({ empleados, sucursal, lista, onGuardar, onEliminar, onCerrar, rostros, onRostro }) {
   const personal = empleados.filter((e) => lista.includes(e.sucursal) && !e.fechaBaja)
     .sort((x, y) => ordenGrupo(x.sucursal) - ordenGrupo(y.sucursal) || x.sucursal.localeCompare(y.sucursal, "es") || x.nombre.localeCompare(y.nombre, "es"));
   const [edit, setEdit] = useState({}); // clave -> { entrada, salida }
@@ -8789,6 +8793,7 @@ function NominaHorarios({ empleados, sucursal, lista, onGuardar, onEliminar, onC
                   <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                     <span style={{ fontSize: 11.5, fontWeight: 600, color: T.muted }}>Días que trabaja</span>
                     <DiasChips value={v.dias} onChange={(d) => poner(e, "dias", d)} />
+                    {onRostro && <span className="noprint" style={{ marginLeft: "auto" }}><RostroPersona persona={e} estado={rostros?.[clave(e)]} cargando={!rostros} recargar={onRostro} /></span>}
                   </div>
                 </td>
               </tr>
@@ -8826,10 +8831,12 @@ function ConfigCuentaPantalla({ onCerrarSesion, onVolver, onAbrirHorarios }) {
 
 /* Alta de personal nuevo: nombre y dos apellidos. Lo que se da de alta aquí es lo que ven las
    sucursales (responsables en Cortes y Registro asistencia); ellas ya no agregan nombres. */
-function AltaPersonal({ sucursales, sucursalInicial, onAlta }) {
+function AltaPersonal({ sucursales, sucursalInicial, onAlta, onRostro }) {
   const [abierto, setAbierto] = useState(false);
   // tipo: "" (todavía no elige) | "sucursal" | "oficina" | "almacen" | "produccion"
   const vacio = { tipo: "", sucursal: sucursalInicial || "", nombre: "", apellidoPaterno: "", apellidoMaterno: "", puesto: "", horaEntrada: "", horaSalida: "", sueldoSemanal: "", bonoFijo: "", diasLaborales: DIAS_LABORALES_DEFECTO };
+  const [rostro, setRostro] = useState(null); // números del rostro, ya revisados; sin ellos no se puede dar de alta
+  const [avisoRostro, setAvisoRostro] = useState("");
   const [f, setF] = useState(vacio);
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
@@ -8837,15 +8844,24 @@ function AltaPersonal({ sucursales, sucursalInicial, onAlta }) {
   const ponerMonto = (k) => (e) => setF((p) => ({ ...p, [k]: limpiarMonto(e.target.value) }));
   const horarioOk = /^\d\d:\d\d$/.test(f.horaEntrada) && /^\d\d:\d\d$/.test(f.horaSalida);
   const area = AREAS_PERSONAL.find((a) => a.tipo === f.tipo) || null; // Oficina / Almacén / Producción (null = personal de sucursal)
-  const listo = f.tipo && (area || (f.sucursal && !esAreaFuera(f.sucursal))) && f.nombre.trim() && f.apellidoPaterno.trim() && f.apellidoMaterno.trim() && f.puesto.trim() && horarioOk && f.diasLaborales.length > 0 && String(f.sueldoSemanal).trim() !== "";
+  const datosListos = f.tipo && (area || (f.sucursal && !esAreaFuera(f.sucursal))) && f.nombre.trim() && f.apellidoPaterno.trim() && f.apellidoMaterno.trim() && f.puesto.trim() && horarioOk && f.diasLaborales.length > 0 && String(f.sueldoSemanal).trim() !== "";
+  const listo = datosListos && !!rostro;
   const guardar = async () => {
     if (!listo || guardando) return;
-    setGuardando(true); setError("");
+    setGuardando(true); setError(""); setAvisoRostro("");
     try {
       const r = await apiFetch("/api/nomina/personal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, sueldoSemanal: tesNum(f.sueldoSemanal), bonoFijo: tesNum(f.bonoFijo), fechaAlta: fechaLocalISO() }) });
       const d = await r.json().catch(() => null);
       if (!r.ok || !Array.isArray(d)) throw new Error(d?.error || "No se pudo dar de alta");
       onAlta(d);
+      // La persona ya quedó dada de alta; si falla su rostro se avisa y se repite desde la lista.
+      {
+        const completo = [f.nombre, f.apellidoPaterno, f.apellidoMaterno].map((x) => x.trim().replace(/\s+/g, " ")).join(" "), lugar = area ? area.nombre : f.sucursal;
+        try { await guardarRostro(lugar, completo, rostro); }
+        catch (e) { setAvisoRostro(`${completo} quedó dado de alta, pero no se guardó su rostro: ${e.message}`); }
+        onRostro?.();
+      }
+      setRostro(null);
       setF({ ...vacio, tipo: f.tipo, sucursal: f.sucursal });
     } catch (err) { setError(err.message); } finally { setGuardando(false); }
   };
@@ -8905,8 +8921,10 @@ function AltaPersonal({ sucursales, sucursalInicial, onAlta }) {
             <span style={{ fontSize: 12, fontWeight: 600, color: T.inkSoft }}>Días que trabaja</span>
             <DiasChips value={f.diasLaborales} onChange={(d) => setF((p) => ({ ...p, diasLaborales: d }))} />
           </div>
+          <RostroAlta valor={rostro} onChange={setRostro} nombre={`${f.nombre} ${f.apellidoPaterno}`} />
+          {avisoRostro && <div role="alert" style={{ fontSize: 12.5, color: T.bad }}>{avisoRostro}</div>}
           {error && <div style={{ fontSize: 12, color: T.bad }}>{error}</div>}
-          <div><button onClick={guardar} disabled={!listo || guardando} title={listo ? "" : "Completa nombre, apellidos, puesto, horario y sueldo base"} className="actbtn" style={{ ...sx.actbtn, background: T.brand, opacity: listo && !guardando ? 1 : 0.5 }}>{guardando ? "Guardando…" : "Dar de alta"}</button></div>
+          <div><button onClick={guardar} disabled={!listo || guardando} title={listo ? "" : "Completa nombre, apellidos, puesto, horario, sueldo base y rostro"} className="actbtn" style={{ ...sx.actbtn, background: T.brand, opacity: listo && !guardando ? 1 : 0.5 }}>{guardando ? "Guardando…" : "Dar de alta"}</button>{datosListos && !rostro && <span style={{ fontSize: 12.5, color: T.bad, marginLeft: 12 }}>Falta registrar el rostro</span>}</div>
         </>
       )}
       {!f.tipo && error && <div style={{ fontSize: 12, color: T.bad }}>{error}</div>}
@@ -8918,6 +8936,7 @@ function AltaPersonal({ sucursales, sucursalInicial, onAlta }) {
 function HorariosPersonal({ onCerrarSesion, onVolver }) {
   const [empleados, , setEmpleadosLocal] = usePersistedList("empleados_asistencia", []);
   const [sucursalesAI] = usePersistedList("sucursalesAI", [...SUCURSALES]);
+  const [rostros, recargarRostros] = useRostros();
   const sucursal = TODAS_SUC; // se muestra todo el personal; la sucursal se elige al dar de alta a la persona
   const sucursales = useMemo(() => { const s = new Set(sucursalesAI); empleados.forEach((e) => e.sucursal && s.add(e.sucursal)); return [...s]; }, [sucursalesAI, empleados]);
   const lista = sucursal === TODAS_SUC ? sucursales : [sucursal];
@@ -8950,8 +8969,8 @@ function HorariosPersonal({ onCerrarSesion, onVolver }) {
       <main style={sx.main}>
         <button onClick={onVolver} style={sx.back}>‹ Volver</button>
         <div style={sx.h1row}><h1 style={sx.h1}>Alta de personal</h1><span style={{ fontSize: 12, color: T.muted }}>personal, horario y sueldo de cada empleado</span></div>
-        <AltaPersonal sucursales={sucursales} sucursalInicial="" onAlta={setEmpleadosLocal} />
-        <NominaHorarios empleados={empleados} sucursal={sucursal} lista={lista} onGuardar={guardar} onEliminar={eliminar} onCerrar={onVolver} />
+        <AltaPersonal sucursales={sucursales} sucursalInicial="" onAlta={setEmpleadosLocal} onRostro={recargarRostros} />
+        <NominaHorarios empleados={empleados} sucursal={sucursal} lista={lista} onGuardar={guardar} onEliminar={eliminar} onCerrar={onVolver} rostros={rostros} onRostro={recargarRostros} />
       </main>
     </div>
   );

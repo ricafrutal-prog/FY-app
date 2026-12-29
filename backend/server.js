@@ -10,6 +10,7 @@ import { signToken, requireAuth, requireAdmin, requireAdminOInventarios, SOLO_NO
 import { odooLogin, odooExecuteKw, fechaLocalMx, sumarDiasISO } from "./odoo.js";
 import { ODOO_SUCURSAL_A_CONFIG } from "./odoo-sucursales.js";
 import { montarChecador } from "./checador.js";
+import { montarChecadorRostro, idRostro } from "./checador-rostro.js";
 import { montarVentasSucursales } from "./ventas-sucursales.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -31,7 +32,7 @@ app.use((req, res, next) => {
   res.setHeader("X-Frame-Options", "DENY"); // nadie puede incrustar la plataforma en otra página
   res.setHeader("Referrer-Policy", "no-referrer");
   res.setHeader("Strict-Transport-Security", "max-age=15552000; includeSubDomains");
-  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)");
+  res.setHeader("Permissions-Policy", "camera=(self), microphone=(), geolocation=(self), publickey-credentials-get=(self), publickey-credentials-create=(self)");
   if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
   next();
 });
@@ -829,6 +830,7 @@ app.put("/api/nomina/baja", requireAuth, requireAdminORrhh, asyncRoute(async (re
   if (typeof fecha !== "string" || !FECHA_RE.test(fecha)) return res.status(400).json({ error: "Fecha inválida" });
   const lista = await cambiarEmpleado(sucursal, nombre, (e) => ({ ...e, fechaBaja: fecha, motivoBaja: motivo }));
   if (!lista) return res.status(404).json({ error: "No se encontró a la persona" });
+  await deleteItem("rostros", idRostro(sucursal, nombre)); // los datos de su rostro ya no hacen falta
   res.json(lista);
 }));
 // Días que trabaja la persona: arreglo de números 0 (domingo) a 6 (sábado). null = no viene; false = inválido.
@@ -877,6 +879,7 @@ app.delete("/api/nomina/personal", requireAuth, requireAdminORrhh, asyncRoute(as
   const nueva = lista.filter((e) => !(e && e.sucursal === sucursal && e.nombre === nombre));
   if (nueva.length === lista.length) return res.status(404).json({ error: "No se encontró a la persona" });
   await setList("empleados_asistencia", nueva);
+  await deleteItem("rostros", idRostro(sucursal, nombre));
   res.json(nueva);
 }));
 // Horario que le toca a cada persona (fijo, todos los días). Lo ponen admin y rrhh en
@@ -1363,7 +1366,9 @@ app.get("/api/odoo/consumo-ventas", requireAuth, requireAdminOInventarios, async
 }));
 
 // ---- Checador en el celular (passkey + red de la sucursal + ubicación). Ver checador.js ----
-montarChecador(app, { requireAuth, getItem, upsertItem, deleteItem, listCollection, getList, asyncRoute, DUENOS });
+const checador = montarChecador(app, { requireAuth, getItem, upsertItem, deleteItem, listCollection, getList, asyncRoute, DUENOS });
+// ---- Checador por rostro (o PIN), equipos y Registro de asistencia. Ver checador-rostro.js ----
+montarChecadorRostro(app, { requireAuth, getItem, upsertItem, deleteItem, listCollection, getList, asyncRoute, DUENOS, ...checador });
 montarVentasSucursales(app, { requireAuth, getItem, upsertItem, listCollection, asyncRoute, usuariosPermitidos: new Set([...DUENOS, "jesus_segura"]) });
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));

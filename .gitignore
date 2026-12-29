@@ -1,5 +1,7 @@
 node_modules/
 frontend/dist/
+# Se genera solo antes de cada dev/build (scripts/preparar-rostro.mjs)
+frontend/public/rostro/
 backend/.env
 backend/data.sqlite
 backend/data.sqlite-shm
@@ -12,3 +14,6 @@ backend/data.sqlite-wal
 .env
 .env.*
 !.env.example
+
+# Sueldos del personal: nunca se suben a GitHub
+backend/seed/

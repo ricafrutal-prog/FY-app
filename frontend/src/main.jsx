@@ -4,6 +4,7 @@ import App from "./App.jsx";
 import Login from "./Login.jsx";
 import SucursalApp from "./SucursalApp.jsx";
 import Checar from "./Checar.jsx";
+import ChecadorEquipo from "./ChecadorEquipo.jsx";
 import { getToken, getRole, clearSession, cerrarSesionServidor } from "./auth";
 import GuardiaInactividad, { descartarSesionSiInactiva, marcarActividad, limpiarActividad } from "./inactividad.jsx";
 import { getPrefsLocal, applyPrefs, loadPrefsDesdeServidor, limpiarPrefsLocal } from "./preferences";
@@ -50,5 +51,6 @@ function Root() {
 }
 
 // /checar es la página pública del checador (sin iniciar sesión): el empleado se identifica con su celular.
-const esChecador = window.location.pathname.replace(/\/+$/, "") === "/checar";
-createRoot(document.getElementById("root")).render(esChecador ? <Checar /> : <Root />);
+// /checador es la pantalla del celular o tableta fija de un lugar: solo checa, sin cuentas ni menús.
+const ruta = window.location.pathname.replace(/\/+$/, "");
+createRoot(document.getElementById("root")).render(ruta === "/checar" ? <Checar /> : ruta === "/checador" ? <ChecadorEquipo /> : <Root />);
