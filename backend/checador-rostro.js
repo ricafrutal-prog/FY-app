@@ -21,6 +21,7 @@ export const DIM = 128;
 export const UMBRAL = 0.5;
 export const MARGEN = 0.05;          // el 2.º más parecido debe quedar al menos así de lejos del 1.º
 const UMBRAL_DUPLICADO = 0.42;       // al registrar: si se parece así a otra persona, se rechaza
+const UMBRAL_CONOCIDO = 0.55;        // primera revisión, un poco más amplia: la decisión final usa UMBRAL
 const MUESTRAS = 3;
 const MINUTOS_REPETIDA = 30;         // checar otra vez dentro de este rato no cuenta como salida
 const HORAS_AUTORIZACION = 24;
@@ -297,6 +298,14 @@ export function montarChecadorRostro(app, { requireAuth, getItem, upsertItem, de
     const persona = (r) => ({ nombre: r.empleado, sucursal: r.sucursal });
     const orden = (a, b) => a.nombre.localeCompare(b.nombre, "es");
     res.json({ lugar, nombre, prueba: lugar === LUGAR_PRUEBA, hayRostros: suyos.some((r) => abrir(r)), conPin: suyos.filter((r) => r.pin).map(persona).sort(orden), porRegistrar: suyos.filter(autorizado).map(persona).sort(orden) });
+  }));
+  // Con la primera toma: ¿se parece a alguien registrado aquí? Solo contesta sí o no; no registra nada.
+  app.post("/api/equipo/conocido", requireEquipo, asyncRoute(async (req, res) => {
+    const d = req.body?.descriptor;
+    if (!limitar(res, `con|${req.equipo.id}`, 200)) return;
+    if (!esDescriptor(d)) return error(res, 400, "La toma no salió bien.");
+    const menor = Math.min(...(await conRostro(req.equipo.lugar)).flatMap((r) => r.descriptores.map((x) => distancia(d, x))));
+    res.json({ conocido: menor <= UMBRAL_CONOCIDO, ...(req.equipo.lugar === LUGAR_PRUEBA && Number.isFinite(menor) ? { parecido: Math.round(menor * 1000) / 1000 } : {}) });
   }));
   app.post("/api/equipo/checar", requireEquipo, asyncRoute(async (req, res) => {
     const { id, lugar } = req.equipo, b = req.body || {};

@@ -49,6 +49,23 @@ export function giroDe(puntos) {
   return der === izq ? 0.5 : (nariz - izq) / (der - izq);
 }
 
+// ---- Prueba de vida ----
+// Girar la cara de verdad pasa por todos los ángulos; cambiar una foto de frente por una de perfil brinca de uno a
+// otro. `seguir` compara cada cuadro con el anterior y dice si hubo un brinco (de ángulo, de lugar o de tamaño).
+// Entre el frente y el lado debe haber al menos GIRO_MIN, más que el brinco permitido: así siempre se exige ver la
+// cara a medio girar. No distingue un video de la persona.
+export const GIRO_MIN = 0.18;
+const acotar = (g) => Math.min(0.8, Math.max(0.2, g));
+export function seguir(antes, ahora) {
+  if (!antes) return true;
+  const lento = ahora.t - antes.t > 350;
+  if (Math.abs(acotar(ahora.giro) - acotar(antes.giro)) > (lento ? 0.17 : 0.12)) return false;
+  if (Math.hypot(ahora.cx - antes.cx, ahora.cy - antes.cy) > antes.w * (lento ? 0.5 : 0.35)) return false;
+  const k = ahora.w / antes.w;
+  return k < 1.4 && k > 1 / 1.4;
+}
+export const giroCompleto = (lado, giro, frente) => (lado === "izquierda" ? giro > 0.68 && giro - frente >= GIRO_MIN : giro < 0.32 && frente - giro >= GIRO_MIN);
+
 // Lee un cuadro del video: { aviso } si algo impide usarlo, o { giro } con la dirección de la cara.
 export async function leerCuadro(f, video) {
   if (brillo(video) < 45) return { aviso: "Hay poca luz. Busca un lugar más iluminado." };
@@ -58,7 +75,8 @@ export async function leerCuadro(f, video) {
   caras.sort((a, b) => area(b) - area(a));
   if (caras[1] && area(caras[1]) > area(caras[0]) * 0.35) return { aviso: "Solo debe verse una persona." };
   if (caras[0].detection.box.width < video.videoWidth * 0.2) return { aviso: "Acércate un poco más." };
-  return { giro: giroDe(caras[0].landmarks.positions) };
+  const b = caras[0].detection.box;
+  return { giro: giroDe(caras[0].landmarks.positions), cx: b.x + b.width / 2, cy: b.y + b.height / 2, w: b.width, t: Date.now() };
 }
 
 export async function descriptorDe(f, video) {

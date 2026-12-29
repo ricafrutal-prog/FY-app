@@ -62,6 +62,17 @@ export default function ChecadorEquipo() {
   const [pin, setPin] = useState({ quien: "", pin: "" });
   const [registro, setRegistro] = useState(null);
   const [ocupado, setOcupado] = useState(false);
+  // Para agregarlo a la pantalla de inicio con su propio nombre e ícono, y que abra directo aquí.
+  useEffect(() => {
+    document.title = "Checador";
+    const poner = (tag, datos) => { const e = document.createElement(tag); Object.entries(datos).forEach(([k, v]) => e.setAttribute(k, v)); document.head.appendChild(e); };
+    document.querySelectorAll('link[rel="manifest"], link[rel="apple-touch-icon"]').forEach((e) => e.remove());
+    poner("link", { rel: "manifest", href: "/checador.webmanifest" });
+    poner("link", { rel: "apple-touch-icon", href: "/assets/checador-192.png" });
+    poner("meta", { name: "apple-mobile-web-app-title", content: "Checador" });
+    poner("meta", { name: "apple-mobile-web-app-capable", content: "yes" });
+    poner("meta", { name: "theme-color", content: C.fondo });
+  }, []);
   const pos = useRef(null), abiertaDesde = useRef(Date.now());
 
   const alSalir = useCallback((e) => {
@@ -108,6 +119,10 @@ export default function ChecadorEquipo() {
     } catch (e) { if (!alSalir(e)) mostrar({ ok: false, titulo: "No se registró", texto: `${e.message}${e.parecido != null ? ` (diferencia ${Math.round(e.parecido * 1000) / 1000})` : ""}` }); }
     setOcupado(false);
   };
+  const conocido = async (descriptor) => {
+    const r = await pedir("POST", "/api/equipo/conocido", { descriptor });
+    return r.conocido ? null : `No te reconocemos. Acércate, busca buena luz e inténtalo de nuevo.${r.parecido != null ? ` (diferencia ${r.parecido})` : ""}`;
+  };
   const anular = async () => {
     setOcupado(true);
     try { await pedir("POST", "/api/equipo/anular", { pase: res.pase }); mostrar({ ok: true, titulo: "Checada anulada", texto: "Inténtalo de nuevo o usa tu PIN." }); } catch (e) { if (!alSalir(e)) mostrar({ ok: false, titulo: "No se anuló", texto: e.message }); }
@@ -135,7 +150,7 @@ export default function ChecadorEquipo() {
             {!estado && <div style={{ color: C.suave, fontSize: 16, padding: 24 }}>{aviso || "Cargando…"}{aviso && <div style={{ marginTop: 16 }}><button onClick={cargar} style={btn(true)}>Intentar de nuevo</button></div>}</div>}
 
             {estado && vista === "camara" && (ocupado ? <div style={{ fontSize: 24, fontWeight: 700, padding: "60px 0" }}>Reconociendo…</div>
-              : estado.hayRostros ? <CamaraRostro key={ciclo} modo="identificar" continuo oscuro onListo={(descriptores) => checar({ descriptores })} onInactivo={() => setVista("reposo")} />
+              : estado.hayRostros ? <CamaraRostro key={ciclo} modo="identificar" continuo oscuro onListo={(descriptores) => checar({ descriptores })} onInactivo={() => setVista("reposo")} onPrimera={conocido} onRechazo={(t) => mostrar({ ok: false, titulo: "No se registró", texto: t })} />
               : <div style={{ background: C.panel, borderRadius: 16, padding: 24, fontSize: 16, lineHeight: 1.5 }}>Todavía no hay rostros registrados para este lugar. Se registran en Administración › Alta de personal.</div>)}
 
             {estado && vista === "reposo" && <button onClick={listo} style={{ ...btn(false), background: C.panel, padding: "70px 20px", fontSize: 24, fontWeight: 700 }}>Toca para checar</button>}

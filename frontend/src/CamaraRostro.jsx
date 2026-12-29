@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { cargarRostro, leerCuadro, descriptorDe } from "./rostro";
+import { cargarRostro, leerCuadro, descriptorDe, seguir, giroCompleto } from "./rostro";
 
 // Cámara del checador por rostro. No guarda ni envía fotos: entrega los números del rostro en `onListo`.
 //   modo "registrar": tres tomas de frente.
-//   modo "identificar": de frente → girar la cara al lado que se pida (para que no sirva una foto) → de frente.
+//   modo "identificar": de frente → girar la cara al lado que se pida, sin brincos (para que no sirvan fotos) → de
+//   frente. `onPrimera` recibe la primera toma y puede devolver un mensaje para detenerse ahí (rostro desconocido).
 // `continuo` (equipo fijo): espera a la siguiente persona sin límite de tiempo; si en 3 minutos no hay nadie,
 // apaga la cámara y avisa con `onInactivo`.
 const DE_FRENTE = (g) => g > 0.39 && g < 0.61;
@@ -17,14 +18,14 @@ const errorCamara = (e) => {
   return e?.message || "No se pudo abrir la cámara.";
 };
 
-export default function CamaraRostro({ modo, onListo, onCancelar, onInactivo, continuo = false, oscuro = false }) {
+export default function CamaraRostro({ modo, onListo, onCancelar, onInactivo, onPrimera, onRechazo, continuo = false, oscuro = false }) {
   const videoRef = useRef(null);
   const [texto, setTexto] = useState("Preparando la cámara…");
   const [paso, setPaso] = useState(0);
   const [error, setError] = useState("");
   const [vuelta, setVuelta] = useState(0);
   const avisos = useRef({});
-  avisos.current = { onListo, onInactivo };
+  avisos.current = { onListo, onInactivo, onPrimera, onRechazo };
 
   useEffect(() => {
     let vivo = true, flujo = null;
@@ -44,8 +45,9 @@ export default function CamaraRostro({ modo, onListo, onCancelar, onInactivo, co
         await video.play();
         const lado = Math.random() < 0.5 ? "izquierda" : "derecha";
         const inicio = Date.now(), tomas = [];
-        let etapa = 0, estables = 0, sinCara = 0, vista = Date.now(), desdeEtapa = Date.now();
-        const reiniciar = () => { etapa = 0; estables = 0; tomas.length = 0; setPaso(0); };
+        let etapa = 0, estables = 0, vista = Date.now(), desdeEtapa = Date.now();
+        let previo = null, frente = 0.5, rechazo = null, intento = 0, avisoHasta = 0;
+        const reiniciar = () => { etapa = 0; estables = 0; tomas.length = 0; previo = null; rechazo = null; intento += 1; setPaso(0); };
         while (vivo) {
           if (!continuo && Date.now() - inicio > LIMITE_MS) throw new Error("Se acabó el tiempo. Inténtalo de nuevo.");
           if (continuo && Date.now() - vista > INACTIVO_MS) { parar(); avisos.current.onInactivo?.(); return; }
@@ -53,17 +55,19 @@ export default function CamaraRostro({ modo, onListo, onCancelar, onInactivo, co
           if (flujo.getVideoTracks()[0]?.readyState === "ended") throw new Error("Se apagó la cámara. Inténtalo de nuevo.");
           const c = await leerCuadro(f, video);
           if (!vivo) return;
+          if (rechazo) { parar(); avisos.current.onRechazo?.(rechazo); return; }
           if (!c.sinCara) vista = Date.now();
           if (c.aviso) {
             setTexto(c.aviso); estables = 0;
             // Si la cara desaparece a media toma se empieza de nuevo: podría ser otra persona.
-            if (c.sinCara && ++sinCara >= 6 && etapa > 0) reiniciar();
+            if (c.sinCara && etapa > 0 && Date.now() - vista > 700) reiniciar();
             await espera(continuo && c.sinCara && etapa === 0 ? 200 : 80); continue;
           }
-          sinCara = 0;
           const girando = modo === "identificar" && etapa === 1;
-          const bien = girando ? (lado === "izquierda" ? c.giro > 0.68 : c.giro < 0.32) : DE_FRENTE(c.giro);
-          setTexto(girando ? `Gira la cara a tu ${lado}` : etapa === 0 ? "Mira de frente a la cámara" : modo === "registrar" ? "Muy bien, sigue de frente" : "Vuelve a mirar de frente");
+          if (modo === "identificar" && etapa > 0 && !seguir(previo, c)) { reiniciar(); avisoHasta = Date.now() + 1800; setTexto("Gira más despacio, sin salir del óvalo"); await espera(60); continue; }
+          previo = c;
+          const bien = girando ? giroCompleto(lado, c.giro, frente) : DE_FRENTE(c.giro);
+          if (Date.now() > avisoHasta) setTexto(girando ? `Gira la cara a tu ${lado}` : etapa === 0 ? "Mira de frente a la cámara" : modo === "registrar" ? "Muy bien, sigue de frente" : "Vuelve a mirar de frente");
           estables = bien ? estables + 1 : 0;
           if (estables < 2) { await espera(60); continue; }
           estables = 0;
@@ -72,6 +76,12 @@ export default function CamaraRostro({ modo, onListo, onCancelar, onInactivo, co
             if (!vivo) return;
             if (!d) continue;
             tomas.push(d);
+            // Mientras gira la cara, el servidor ya revisa si la conoce: a un desconocido se le avisa de inmediato.
+            if (modo === "identificar" && etapa === 0) {
+              frente = c.giro; vista = Date.now();
+              const n = intento;
+              avisos.current.onPrimera?.(d).then((m) => { if (m && n === intento) rechazo = m; }).catch(() => {});
+            }
           }
           etapa += 1; desdeEtapa = Date.now(); setPaso(etapa);
           if (etapa >= PASOS) { parar(); setTexto("Un momento…"); avisos.current.onListo(tomas); return; }
