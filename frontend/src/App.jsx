@@ -3683,17 +3683,26 @@ function imprimirConTitulo(titulo) {
   window.print();
   setTimeout(() => { document.title = anterior; }, 300);
 }
-function exportarExcelConTitulo(titulo, columnas, filas) {
+/* `extra` (opcional) completa la exportación con lo demás que muestra la pantalla:
+     { subtitulo, pie: [celdas del renglón final de la primera tabla],
+       secciones: [{ titulo, hoja, encabezado: [textos] | null, filas: [[celdas]], notas: [textos] }] }
+   Una celda es un texto o { content, colSpan, styles } (formato de autoTable).
+   En PDF las secciones van debajo de la primera tabla; en Excel, cada una en su propia hoja. */
+const textoCelda = (c) => String(c && typeof c === "object" ? c.content ?? "" : c ?? "");
+const filaDeTextos = (fila) => fila.flatMap((c) => [textoCelda(c), ...Array(Math.max(0, (c?.colSpan || 1) - 1)).fill("")]);
+function exportarExcelConTitulo(titulo, columnas, filas, extra) {
   const ws = XLSX.utils.json_to_sheet(filas.map((f) => Object.fromEntries(columnas.map((c) => [c.titulo, c.valor(f)]))));
+  if (extra?.pie) XLSX.utils.sheet_add_aoa(ws, [filaDeTextos(extra.pie)], { origin: -1 });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Datos");
+  (extra?.secciones || []).forEach((x) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([...(x.encabezado ? [x.encabezado] : []), ...x.filas.map(filaDeTextos), ...(x.notas || []).map((n) => [n])]), x.hoja));
   XLSX.writeFile(wb, `${aiSlugArchivo(titulo)}.xlsx`);
 }
 // El PDF descargable arma una tabla de verdad (encabezado, bordes, filas) en
 // vez de líneas de texto centrado, para que se vea igual que lo que sale al
 // usar "Imprimir" (que es el HTML real de la pantalla) — antes salían muy
 // distintos entre sí.
-function exportarPdfConTitulo(titulo, columnas, filas) {
+function exportarPdfConTitulo(titulo, columnas, filas, extra) {
   const cargarScript = (src) => new Promise((resolve, reject) => {
     const s = document.createElement("script");
     s.src = src;
@@ -3715,15 +3724,42 @@ function exportarPdfConTitulo(titulo, columnas, filas) {
     doc.setFontSize(13);
     doc.setFont(undefined, "bold");
     doc.text(titulo, pageWidth / 2, 12 + logoH + 8, { align: "center" });
-    doc.autoTable({
-      startY: 12 + logoH + 14,
+    if (extra?.subtitulo) {
+      doc.setFontSize(9.5);
+      doc.setFont(undefined, "normal");
+      doc.text(extra.subtitulo, pageWidth / 2, 12 + logoH + 13.5, { align: "center" });
+    }
+    const estilo = {
       margin: { left: ancha ? 8 : 14, right: ancha ? 8 : 14 },
       theme: "grid",
-      styles: { font: "helvetica", fontSize: ancha ? 7 : 9, cellPadding: ancha ? 1.8 : 5, textColor: [30, 30, 35], lineColor: [230, 227, 221], lineWidth: 0.2 },
+      styles: { font: "helvetica", fontSize: ancha ? 7 : 9, cellPadding: ancha ? 1.8 : extra ? 2.2 : 5, textColor: [30, 30, 35], lineColor: [230, 227, 221], lineWidth: 0.2 },
       headStyles: { fillColor: [241, 243, 242], textColor: [30, 30, 35], fontStyle: "bold" },
       alternateRowStyles: { fillColor: [250, 250, 248] },
+    };
+    doc.autoTable({
+      ...estilo,
+      startY: 12 + logoH + (extra?.subtitulo ? 18 : 14),
       head: [columnas.map((c) => c.titulo)],
-      body: filas.map((f) => columnas.map((c) => String(c.valor(f)))),
+      body: [...filas.map((f) => columnas.map((c) => String(c.valor(f)))), ...(extra?.pie ? [extra.pie] : [])],
+    });
+    // Cada sección pasa completa a la hoja siguiente si no cabe en lo que queda de esta.
+    const alto = doc.internal.pageSize.getHeight(), izq = estilo.margin.left;
+    (extra?.secciones || []).forEach((x) => {
+      const notas = (x.notas || []).flatMap((n) => doc.splitTextToSize(n, pageWidth - izq * 2));
+      const necesita = 12 + (x.filas.length + (x.encabezado ? 1 : 0)) * 8.2 + notas.length * 5;
+      let y = doc.lastAutoTable.finalY + 12;
+      if (y + necesita > alto - 12) { doc.addPage(); y = 18; }
+      doc.setFontSize(11);
+      doc.setFont(undefined, "bold");
+      doc.setTextColor(30, 30, 35);
+      doc.text(x.titulo, izq, y);
+      doc.autoTable({ ...estilo, startY: y + 3.5, head: x.encabezado ? [x.encabezado.map((t) => ({ content: t, styles: { halign: x.alinear || "left" } }))] : undefined, body: x.filas, styles: { ...estilo.styles, halign: x.alinear || "left" } });
+      if (notas.length) {
+        doc.setFontSize(9);
+        doc.setFont(undefined, "normal");
+        doc.text(notas, izq, doc.lastAutoTable.finalY + 6);
+        doc.lastAutoTable.finalY += 6 + notas.length * 5;
+      }
     });
     doc.save(`${aiSlugArchivo(titulo)}.pdf`);
   });
@@ -3739,7 +3775,7 @@ function PrintHeader({ titulo }) {
   );
 }
 
-function AIExportMenu({ titulo, columnas, filas }) {
+function AIExportMenu({ titulo, columnas, filas, extra }) {
   const [abierto, setAbierto] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -3749,8 +3785,8 @@ function AIExportMenu({ titulo, columnas, filas }) {
   }, []);
 
   const imprimir = () => { setAbierto(false); imprimirConTitulo(titulo); };
-  const exportarExcel = () => { setAbierto(false); exportarExcelConTitulo(titulo, columnas, filas); };
-  const exportarPdf = () => { setAbierto(false); exportarPdfConTitulo(titulo, columnas, filas); };
+  const exportarExcel = () => { setAbierto(false); exportarExcelConTitulo(titulo, columnas, filas, extra); };
+  const exportarPdf = () => { setAbierto(false); exportarPdfConTitulo(titulo, columnas, filas, extra); };
 
   /* El PrintHeader NO se pone aquí adentro: este menú vive dentro de una barra
      "noprint", y anidarlo ahí lo ocultaría también al imprimir. Cada pantalla que
@@ -4747,6 +4783,40 @@ function AIConteoResumen({ datos, acumCentavos, soloLectura, onAtras, onGuardar,
     if (sig) sig.focus();
   };
 
+  // Todo lo que muestra esta pantalla además de la lista de cortes, para PDF y Excel.
+  const extraExport = () => {
+    const der = { halign: "right" }, fuerte = { fontStyle: "bold" }, verde = [46, 158, 91], rojo = [214, 69, 63], gris = [241, 243, 242];
+    const grupo = (t) => [{ content: t, colSpan: 5, styles: { ...fuerte, fillColor: gris, halign: "left" } }];
+    const renglon = (d) => {
+      const esMon = d === AI_MONEDAS_KEY, c = consolidado[d], hay = !(c === undefined || c === null || c === ""), n = Number(c) || 0, dif = difDenoms[d];
+      return [
+        { content: esMon ? aiMoney(teoricoDenoms[d]) : String(teoricoDenoms[d]), styles: fuerte }, esMon ? "Monedas (total en pesos)" : aiEtiquetaDenom(d),
+        !hay ? "-" : esMon ? aiMoney(n) : String(n), aiMoney(esMon ? n : (n * aiCent(d)) / 100),
+        capturado ? { content: `${dif > 0 ? "+" : ""}${esMon ? aiMoney(dif) : dif}`, styles: { ...fuerte, textColor: dif === 0 ? verde : rojo } } : "-",
+      ];
+    };
+    const dato = (t, v, est = {}) => [{ content: t, styles: est }, { content: v, styles: { ...der, ...fuerte, ...est } }];
+    return {
+      subtitulo: `Contó ${datos.contador} · ${fechaTexto(datos.fecha)}`,
+      pie: [{ content: "Total teórico", colSpan: 2, styles: { ...der, ...fuerte } }, { content: aiMoney(teorico), styles: fuerte }],
+      secciones: [
+        {
+          titulo: "Conteo físico consolidado", hoja: "Conteo físico", alinear: "center", encabezado: ["Cantidad teórica", "Denominación", "Cantidad", "Importe", "Diferencia en cantidad"],
+          filas: [grupo("Billetes"), ...AI_DENOM_CONTEO.map(renglon), grupo("Monedas"), renglon(AI_MONEDAS_KEY), [{ content: "Total", colSpan: 3, styles: { ...der, ...fuerte } }, { content: aiMoney(fisico), styles: fuerte }, ""]],
+        },
+        {
+          titulo: "Resultado del conteo", hoja: "Resultado", encabezado: null,
+          filas: [
+            dato("Total teórico (lo que debería haber)", aiMoney(teorico)), dato("Total físico consolidado", aiMoney(fisico)), dato("+ Salida de centavos", aiMoney(salidaNum)),
+            dato("Diferencia (contado - teórico)", `${diferencia > 0 ? "+" : ""}${aiMoney(diferencia)}`, { ...fuerte, textColor: cuadra ? verde : rojo }),
+            dato("Acumulado de centavos hasta hoy", aiMoney(acumCentavos)),
+          ],
+          notas: !capturado ? [] : cuadra ? ["El conteo cuadra en ceros."] : [diferencia < 0 ? `Faltan ${aiMoney(Math.abs(diferencia))} respecto a lo que sumaron los cortes.` : `Sobran ${aiMoney(diferencia)} respecto a lo que sumaron los cortes.`, `Explicación de la diferencia: ${comentario || "sin explicación"}`],
+        },
+      ],
+    };
+  };
+
   const fila = (label, valor, opts = {}) => (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 12, ...(opts.top ? { paddingTop: 6, borderTop: `1px solid ${T.line}` } : {}) }}>
       <span style={{ color: opts.fuerte ? T.ink : T.muted, fontWeight: opts.fuerte ? 700 : 400 }}>{label}</span>
@@ -4763,7 +4833,7 @@ function AIConteoResumen({ datos, acumCentavos, soloLectura, onAtras, onGuardar,
             <div style={{ fontWeight: 700, fontSize: 14 }}>{soloLectura ? "Detalle del conteo" : "Resumen de lo contado"}</div>
             <div style={{ fontSize: 11.5, color: T.muted }}>Contó {datos.contador} · {fechaTexto(datos.fecha)}</div>
           </div>
-          {soloLectura && <AIExportMenu titulo="Detalle Conteo" columnas={[{ titulo: "Sucursal", valor: (b) => b.sucursal }, { titulo: "Corte del", valor: (b) => b.fecha }, { titulo: "Total", valor: (b) => aiMoney(aiTotalConteo(b.cantidades)) }]} filas={datos.bloques} />}
+          {soloLectura && <AIExportMenu titulo="Detalle Conteo" columnas={[{ titulo: "Sucursal", valor: (b) => b.sucursal }, { titulo: "Corte del", valor: (b) => b.fecha }, { titulo: "Total", valor: (b) => aiMoney(aiTotalConteo(b.cantidades)) }]} filas={datos.bloques} extra={extraExport()} />}
         </div>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
           <thead>
@@ -4829,7 +4899,7 @@ function AIConteoResumen({ datos, acumCentavos, soloLectura, onAtras, onGuardar,
         )}
       </div>
 
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+      <div className="noprint" style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
         {soloLectura ? (
           <button onClick={onCerrar} className="actbtn" style={{ ...sx.actbtn, background: T.ink, color: "#fff" }}>Cerrar</button>
         ) : (
@@ -4926,7 +4996,7 @@ function AIConteo({ recepciones, setRecepciones, conteos, setConteos, borradores
 
   return (
     <div>
-      <button onClick={onSalir} style={sx.back}>‹ Cortes</button>
+      <button onClick={onSalir} className="noprint" style={sx.back}>‹ Cortes</button>
       <div style={sx.h1row}>
         <h1 style={sx.h1}>Conteo de Cortes</h1>
         {paso === "lista" && <AIBotonNuevo label="Nuevo conteo" enProceso={hayEnProceso} mensaje="Ya existe un conteo en proceso — termínalo antes de iniciar otro." onClick={abrirNuevo} />}
